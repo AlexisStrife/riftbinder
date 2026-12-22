@@ -36,7 +36,7 @@ async function giveFile(name, text, type) {
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const pic = (c, size = 'small') => `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}"><span class="alt">${esc(c.name)}</span></span>`;
+const pic = (c, size = 'small') => c.noPic ? `<span class="pic gone"><span class="alt">${esc(c.name)}<br>No picture yet</span></span>` : `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}"><span class="alt">${esc(c.name)}</span></span>`;
 function tile(c, o = {}) {
   const n = o.list ? count(o.list.cards[c.id]) : owned(c.id);
   return `<button class="tile${o.dim && !n ? ' dim' : ''}${o.on ? ' on' : ''}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.set)} ${esc(c.no)}${n ? ', ' + n + ' copies' : ''}">${n ? `<span class="qty num">${n}</span>` : ''}${pic(c)}
@@ -113,7 +113,7 @@ async function newList() {
 function listsScreen() {
   const own = mine.lists.filter(l => l.kind === 'own').map(worth), sum = k => own.reduce((a, w) => a + w[k], 0);
   const kinds = catalog.cards.filter(c => owned(c.id)).length;
-  view.innerHTML = `<div class="head"><h1>My collections</h1><button id="new" class="main">New</button></div>
+  view.innerHTML = `<div class="head"><h1>My collections</h1><span class="links" style="flex-wrap:nowrap"><a class="btn" href="#import">Import</a><button id="new" class="main">New</button></span></div>
   <div class="total"><div><span class="num">${money(sum('v'))}</span><small class="soft">market value</small></div><div><span class="num">${sum('n')}</span><small class="soft">cards owned</small></div><div><span class="num">${kinds}</span><small class="soft">different cards</small></div></div>
   <div class="rows">${mine.lists.map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : ''}</span></a>`; }).join('')}</div>`;
   $('#new').onclick = async () => { const l = await newList(); if (l) location.hash = 'list-' + l.id; };
@@ -124,7 +124,7 @@ function listScreen(id) {
   view.innerHTML = `<div class="head"><h1>${esc(l.name)}</h1><a class="btn" href="#lists">All</a></div>
   <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div></div>
   <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off">
-  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select><button id="ren">Rename</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
+  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select><button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
   <div class="grid" id="grid"></div>`;
   let stop = () => {};
   const draw = () => {
@@ -135,6 +135,7 @@ function listScreen(id) {
     if (!r.length) $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>${have.length ? 'Nothing here matches that search.' : 'This collection is empty. Scan a card, or find one by name.'}</p>${have.length ? '' : '<a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>'}</div>`;
   };
   $('#q').oninput = draw; $('#sort').onchange = draw;
+  $('#out').onclick = async () => { const r = await ask({ title: 'Export ' + l.name, choices: { label: 'Format', of: Object.entries(EXPORTS).map(([k, x]) => [k, x.name]) }, ok: 'Export' }); if (r) giveFile(`${EXPORTS[r.pick].file}-${new Date().toLocaleDateString('en-CA')}.csv`, exportList(l, r.pick), 'text/csv'); };
   $('#ren').onclick = async () => { const r = await ask({ title: 'Rename collection', field: { label: 'Name', value: l.name } }); if (r?.text) { l.name = r.text; l.m = stamp(l.m); await guard(save()); listScreen(id); } };
   if ($('#del')) $('#del').onclick = async () => {
     if (!await ask({ title: `Delete ${l.name}?`, body: `This removes the collection and the ${w.n} cards recorded in it. It cannot be undone.`, ok: 'Delete', danger: true })) return;
@@ -197,6 +198,7 @@ function openCard(id) {
 }
 async function drawHistory(c) {
   const el = $('#chart', sheet);
+  if (!c.rid) return;
   try {
     const h = await getJSON(`/prices/${encodeURIComponent(c.rid)}/history?range=3m&collector=${encodeURIComponent(c.no)}&slug=${encodeURIComponent(c.slug)}`);
     if (shown !== c.id || !el.isConnected) return;
@@ -374,7 +376,7 @@ function accountBox(el) {
 let waiting = false;
 function onRemoteChange() {
   const h = location.hash;
-  if (sheet.open || $('#ask').open || h === '#scan' || h === '#more' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
+  if (sheet.open || $('#ask').open || h === '#scan' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
   waiting = false; const y = scrollY, n = $$('#view .tile').length;
   if (/^#(sets|lists|list-.+)$/.test(h)) { route(); scrollTo(0, y); }
   else if (n) $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card); if (!c) return; const d = document.createElement('div'); d.innerHTML = tile(c); t.replaceWith(d.firstElementChild); });
@@ -385,9 +387,9 @@ sheet.addEventListener('close', () => setTimeout(() => waiting && onRemoteChange
 /* ---------- start ---------- */
 function route() {
   leave?.(); leave = null; if (sheet.open) sheet.close();
-  const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') ? 'lists' : h;
+  const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') || h === 'import' ? 'lists' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
+  ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
   scrollTo(0, 0);
 }
 async function start() {

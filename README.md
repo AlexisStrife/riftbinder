@@ -37,6 +37,7 @@ Everything is saved on the device first, so the app works offline. When signed i
 - `config.js`: your Firebase values
 - `data.js`: card service, prices, search, collections, backup, merging
 - `sync.js`: account and cloud copy
+- `import.js`: import from and export to other collection apps
 - `app.js`: the screens
 - `scanner.js`: photo matching, runs on the device
 - `sw.js`: offline support

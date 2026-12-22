@@ -51,7 +51,15 @@ function shapeCards(raw, prices) {
 }
 const picUrl = (c, size) => `${IMG}/${size}/front/${c.set.toLowerCase()}/${c.no}/${c.slug}.webp${c.v ? '?v=' + c.v : ''}`;
 
+/* Token cards that exist on paper but that the card service does not list yet. */
+const EXTRA = [['OGN', '311', 'Buff'], ['SFD', 't01', 'Mech'], ['SFD', 't02', 'Sand Soldier'], ['VEN', 't01', 'Empowered'], ['VEN', 't05', 'Shadow Clone'], ['VEN', 't06', 'Tentacle']];
+const extraId = (set, no) => `extra-${set}-${no}`.toLowerCase();
 function useCatalog(d) {
+  const has = new Map(d.cards.map(c => [c.set + c.no, c])), none = { usd: null, usdLow: null, eur: null, eurLow: null };
+  const add = EXTRA.filter(([s, n]) => !has.has(s + n)).map(([set, no, name]) => ({ id: extraId(set, no), oracle: extraId(set, no), rid: '', name, set, setName: d.sets.find(s => s.code === set)?.name || set, no, num: 900, type: 'Unit', sup: 'Token', rarity: 'Common', domains: [], text: '', flavour: '', tags: [], variant: '', finishes: ['normal', 'foil'], v: '', slug: slug(name), noPic: true, p: { normal: none, foil: none }, hay: ` ${fold(name)} ${set.toLowerCase()} ${no} token` }));
+  d = { ...d, cards: d.cards.filter(c => !c.noPic).concat(add) };
+  // once the service lists one of them, copies recorded under the stand-in move to the real card
+  for (const [set, no] of EXTRA) { const real = has.get(set + no), id = extraId(set, no); if (real && !real.noPic) for (const l of mine.lists) { const q = l.cards[id]; if (count(q)) { const o = l.cards[real.id], m = stamp(Math.max(q.m || 0, o?.m || 0)); l.cards[real.id] = { normal: (o?.normal || 0) + (q.normal || 0), foil: (o?.foil || 0) + (q.foil || 0), at: q.at, m }; l.cards[id] = { normal: 0, foil: 0, at: q.at, m }; } } }
   const order = new Map(d.sets.map(s => [s.code, s.date || '']));
   d.cards.sort((a, b) => (order.get(b.set) || '').localeCompare(order.get(a.set) || '') || a.set.localeCompare(b.set) || a.num - b.num || a.no.localeCompare(b.no));
   Object.assign(catalog, d, { byId: new Map(d.cards.map(c => [c.id, c])) });
@@ -205,7 +213,7 @@ const scanner = (() => {
   async function build() {
     const old = await store.get('prints').catch(() => null);
     if (old) have = new Map(old);
-    const todo = catalog.cards.filter(c => have.get(c.id)?.v !== c.v);
+    const todo = catalog.cards.filter(c => !c.noPic && have.get(c.id)?.v !== c.v);
     done = catalog.cards.length - todo.length; tell();
     const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
     let next = 0, failed = 0, fresh = 0;
