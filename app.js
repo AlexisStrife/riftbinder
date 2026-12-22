@@ -103,23 +103,35 @@ function setPic(code, cards) {
   const c = cards.filter(c => !c.noPic).sort((a, b) => !!a.land - !!b.land || (headline(b) || 0) - (headline(a) || 0))[0], card = c ? picUrl(c, 'normal') : '', art = setArt(code);
   return art || card ? `<span class="art${art ? '' : ' card'}"><img loading="lazy" decoding="async" alt="" src="${esc(art || card)}"${art && card ? ` data-next="${esc(card)}"` : ''}></span>` : '';
 }
+/* how many sets fit side by side; kept on each device, because a phone and a PC need different sizes */
+const wide = matchMedia('(min-width:800px)');
+const colRange = () => wide.matches ? [2, 6, 3] : [1, 3, 2]; // fewest, most, default
+const setCols = () => { const [a, b, d] = colRange(); let n; try { n = +localStorage.getItem(wide.matches ? 'cols-wide' : 'cols'); } catch {} return n >= a && n <= b ? n : d; };
+function sizeSlider() {
+  const r = $('#size'), rows = $('.sets'); if (!r) return; const [a, b] = colRange();
+  r.min = a; r.max = b; const show = n => { rows.style.setProperty('--cols', n); r.setAttribute('aria-valuetext', `${n} side by side`); };
+  r.value = a + b - setCols(); show(setCols()); // to the right is bigger
+  r.oninput = () => { const n = a + b - r.value; show(n); try { localStorage.setItem(wide.matches ? 'cols-wide' : 'cols', n); } catch {} };
+}
+wide.addEventListener('change', sizeSlider);
+const TILES = n => `<svg viewBox="0 0 20 20" aria-hidden="true">${n === 1 ? '<rect x="2" y="2" width="16" height="16" rx="3"/>' : [2, 11].flatMap(x => [2, 11].map(y => `<rect x="${x}" y="${y}" width="7" height="7" rx="1.500"/>`)).join('')}</svg>`;
 function setsScreen() {
   const by = new Map(); for (const c of catalog.cards) { if (!by.has(c.set)) by.set(c.set, []); by.get(c.set).push(c); }
   const all = catalog.sets.filter(s => by.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)), today = new Date().toLocaleDateString('en-CA');
   const draw = () => {
     const p = setPrefs(), shown = all.filter(s => !p.hidden.includes(s.code)), off = all.length - shown.length;
-    view.innerHTML = `<div class="head"><h1>Sets</h1><button id="custom">Customize</button></div><div class="rows">` + shown.map(s => {
+    view.innerHTML = `<div class="head"><h1>Sets</h1><button id="custom">Customize</button></div><label class="size">${TILES(4)}<input type="range" id="size" step="1" aria-label="Size of the sets">${TILES(1)}</label><div class="rows sets">` + shown.map(s => {
       const cards = by.get(s.code), part = { base: cards.filter(isBase), special: cards.filter(c => !isBase(c)), total: cards };
       let lines = p.lines.filter(k => part[k].length); if (!lines.length) lines = ['total'];
       if (lines.length === 2 && lines[1] === 'total' && part[lines[0]].length === cards.length) lines.pop(); // one kind only: the total would repeat it
       const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-      return `<div class="row set-row"><a href="#cards" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small">${SET_INFO[s.code][1]}</span>` : ''}</a>${lines.map(k => {
+      return `<div class="row set-row"><a href="#cards" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small when">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small about">${SET_INFO[s.code][1]}</span>` : ''}</a>${lines.map(k => {
         const got = part[k].filter(c => owned(c.id)).length, n = part[k].length;
         return `<a href="#cards" class="line" data-set="${esc(s.code)}" data-tier="${k}" aria-label="${LINE_NAMES[k]}: ${got} of ${n}"><span>${LINE_NAMES[k]}</span><span class="meter"><i style="width:${got / n * 100}%"></i></span><span class="num">${got} / ${n}</span></a>`;
       }).join('')}</div>`;
     }).join('') + `</div>${shown.length ? '' : '<div class="empty"><p>Every set is hidden.</p></div>'}${off ? `<p class="soft small" style="text-align:center;margin-top:16px">${off} ${off === 1 ? 'set' : 'sets'} hidden. <button class="bare" id="unhide">Choose sets</button></p>` : ''}`;
     $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, newFilter(), { on: { set: [a.dataset.set], ...(['base', 'special'].includes(a.dataset.tier) ? { tier: [a.dataset.tier] } : {}) } }));
-    $('#custom').onclick = customize; if ($('#unhide')) $('#unhide').onclick = customize;
+    sizeSlider(); $('#custom').onclick = customize; if ($('#unhide')) $('#unhide').onclick = customize;
   };
   function customize() {
     const d = $('#filters'), p = setPrefs(); let hidden = new Set(p.hidden), lines = new Set(p.lines);
