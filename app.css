@@ -74,3 +74,4 @@ table{width:100%;border-collapse:collapse;font-size:15px}th{text-align:right;fon
 .set{display:flex;justify-content:space-between;align-items:center;gap:12px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin{animation-duration:4s}}
 .set>select,.set>button{flex:none}
+[hidden]{display:none!important}
