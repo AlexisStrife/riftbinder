@@ -222,7 +222,8 @@ const scanner = (() => {
     ids = catalog.cards.filter(c => have.has(c.id));
     const all = new Int8Array(ids.length * DIM);
     ids.forEach((c, i) => all.set(have.get(c.id).f, i * DIM));
-    await call({ op: 'index', prints: all, n: ids.length }, [all.buffer]);
+    const no = new Map(), kin = ids.map(c => { if (!no.has(c.oracle)) no.set(c.oracle, no.size); return no.get(c.oracle); }); // which prints are the same card
+    await call({ op: 'index', prints: all, n: ids.length, kin }, [all.buffer]);
   }
   async function build() {
     const old = await store.get('prints').catch(() => null);

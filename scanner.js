@@ -179,7 +179,7 @@
      Slides a card-shaped window over the photo and asks, everywhere, "which card looks most like this?".
      It needs no edges, so touching cards, sleeves, binder pages and dark tables are fine. To make that
      affordable every fingerprint is first squeezed to K numbers. */
-  const K = 32;
+  const K = 32, SHADE = .92;
   function squeeze(index) {
     if (index.basis) return;
     const { n, coarse } = index, C = new Float64Array(CDIM * CDIM);
@@ -227,7 +227,7 @@
       const out = [];
       for (const turn of turns) {
         const side = turn % 180 !== 0, bw = side ? hh : hh * ASPECT, bh = side ? hh * ASPECT : hh, st = step * hh * ASPECT;
-        const x0 = box ? Math.max(bw * .3, box.x - hh * .5) : bw * .46, x1 = box ? Math.min(w - bw * .3, box.x + hh * .5) : w - bw * .46, y0 = box ? Math.max(bh * .3, box.y - hh * .5) : bh * .46, y1 = box ? Math.min(h - bh * .3, box.y + hh * .5) : h - bh * .46;
+        const x0 = box ? Math.max(bw * .3, box.x - hh * (box.r || .5)) : bw * .46, x1 = box ? Math.min(w - bw * .3, box.x + hh * (box.r || .5)) : w - bw * .46, y0 = box ? Math.max(bh * .3, box.y - hh * (box.r || .5)) : bh * .46, y1 = box ? Math.min(h - bh * .3, box.y + hh * (box.r || .5)) : h - bh * .46;
         for (let y = y0; y <= y1; y += st) for (let x = x0; x <= x1; x += st) for (const t of tilts) {
           const q = quad(x, y, hh * ASPECT, hh, turn + t); if (free && !free(q)) continue;
           const r = look(q); if (r) out.push({ quad: q, top: r, s: r[0][1] });
@@ -249,7 +249,7 @@
     // fit the best guess, then compare that exact spot with every card once
     const settle = P => P.map(k => {
       const [i0, v0] = [...k.votes].reduce((a, b) => b[1].s > a[1].s ? b : a);
-      let fit = climb(I, index, g, i0, v0.quad); if (fit.score < .5) return { quad: fit.quad, score: fit.score, all: [fit] };
+      let fit = climb(I, index, g, i0, v0.quad); if (fit.score < .42) return { quad: fit.quad, score: fit.score, all: [fit] };
       let all = everyone(fit.quad);
       if (all[0].i !== i0) { const other = climb(I, index, g, all[0].i, fit.quad); if (other.score > fit.score) { fit = other; all = everyone(fit.quad); } }
       return { quad: fit.quad, score: Math.max(fit.score, all[0].score), all };
@@ -257,7 +257,10 @@
     const everyone = q => {
       normalise(sample(I, q, GW, GH, g), GW, GH); const fine = index.fine, best = [];
       for (let c = 0, o = 0; c < n; c++, o += DIM) {
-        let d = 0; for (let k = 0; k < DIM; k += 4) d += g[k] * fine[o + k] + g[k + 1] * fine[o + k + 1] + g[k + 2] * fine[o + k + 2] + g[k + 3] * fine[o + k + 3];
+        let y = 0, d = 0;
+        for (let k = 0; k < N; k += 4) y += g[k] * fine[o + k] + g[k + 1] * fine[o + k + 1] + g[k + 2] * fine[o + k + 2] + g[k + 3] * fine[o + k + 3];
+        for (let k = N; k < DIM; k += 4) d += g[k] * fine[o + k] + g[k + 1] * fine[o + k + 1] + g[k + 2] * fine[o + k + 2] + g[k + 3] * fine[o + k + 3];
+        d = Math.max(d + y, y / .6 * SHADE); // foil shine ruins colour but not the light and dark pattern
         if (best.length < 12 || d > best[11].score) { best.push({ i: c, score: d }); best.sort((a, b) => b.score - a.score); if (best.length > 12) best.pop(); }
       }
       return best;
@@ -281,12 +284,23 @@
     const rounds = opt.at ? [[[0, 90, 180, 270], [-7, 0, 7], .12, [.92, 1.04]]] : [[[0], [-7, 0, 7], .14, [.94, 1.05]], [[90, 270, 180], [-4, 4], .15, [1]], [[0], [-14, 14], .16, [1]]];
     for (const [turns, tilts, st, scales] of rounds) {
       let W = []; for (const k of scales) W = W.concat(sweep(size * k, turns, tilts, st, near(found), opt.at));
-      const D = settle(peaks(W, opt.at ? 5 : 40, opt.at ? .35 : .5)).filter(fits); take(found, D, SURE); maybe.push(...D);
+      const D = settle(peaks(W, opt.at ? 5 : 60, opt.at ? .35 : .42)).filter(fits); take(found, D, SURE); maybe.push(...D);
     }
-    take(found, maybe, min);
+    if (!opt.at) for (const d of maybe) { const o = d.all.find(x => !index.kin || index.kin[x.i] !== index.kin[d.all[0].i]); d.gap = d.all[0].score - (o ? o.score : 0); }
+    take(found, opt.at ? maybe : maybe.filter(d => d.score > .78 || d.gap > .03), min);
+    if (!opt.at && found.length > 2) { // cards usually lie in rows: look again, harder, at the empty spots of the layout
+      const C = found.map(d => mid(d.quad)), pitch = [0, 1].map(ax => { const L = []; for (const a of C) { let m = 1e9; for (const b of C) { const u = Math.abs(b[ax] - a[ax]), v = Math.abs(b[1 - ax] - a[1 - ax]); if (v < size * .3 && u > size * .5 && u < m) m = u; } if (m < size * 1.9) L.push(m); } L.sort((a, b) => a - b); return L[L.length >> 1]; });
+      const spots = [];
+      for (const c of C) for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const P = pitch[x ? 0 : 1]; if (!P) continue; const p = [c[0] + x * P, c[1] + y * P]; if (p[0] < size * .3 || p[1] < size * .42 || p[0] > w - size * .3 || p[1] > h - size * .42) continue; if ([...C, ...spots].every(o => Math.hypot(o[0] - p[0], o[1] - p[1]) > size * .45)) spots.push(p); }
+      for (const [x, y] of spots) {
+        let W = []; for (const k of [.95, 1.04]) W = W.concat(sweep(size * k, [0, 180, 90, 270], [-5, 0, 5], .11, null, { x, y, r: .2 }));
+        const D = settle(peaks(W, 8, .3)).filter(fits); for (const d of D) { const o = d.all.find(q => !index.kin || index.kin[q.i] !== index.kin[d.all[0].i]); d.gap = d.all[0].score - (o ? o.score : 0); d.spot = true; }
+        take(found, D.filter(d => d.gap > .04), .56);
+      }
+    }
     let cards = found.filter(d => !d.old);
     if (opt.at) cards = cards.sort((a, b) => Math.hypot(mid(a.quad)[0] - opt.at.x, mid(a.quad)[1] - opt.at.y) - Math.hypot(mid(b.quad)[0] - opt.at.x, mid(b.quad)[1] - opt.at.y)).slice(0, 1);
-    return { cards: cards.map(d => ({ quad: d.quad, score: d.score, all: d.all.map(c => ({ i: c.i, score: c.score })) })), height: size, looks };
+    return { cards: cards.map(d => ({ quad: d.quad, score: d.score, gap: d.gap, spot: d.spot, all: d.all.map(c => ({ i: c.i, score: c.score })) })), height: size, looks };
   }
 
   root.Scanner = { DIM, ASPECT, fingerprint, buildIndex, match, table };
@@ -296,7 +310,7 @@
       const m = e.data;
       try {
         if (m.op === 'print') root.postMessage({ id: m.id, out: fingerprint(m.rgba, m.w, m.h) });
-        if (m.op === 'index') { index = buildIndex(m.prints, m.n); squeeze(index); root.postMessage({ id: m.id, out: true }); }
+        if (m.op === 'index') { index = buildIndex(m.prints, m.n); index.kin = m.kin; squeeze(index); root.postMessage({ id: m.id, out: true }); }
         if (m.op === 'table') root.postMessage({ id: m.id, out: table(index, m.rgba, m.w, m.h, m.opt) });
         if (m.op === 'match') root.postMessage({ id: m.id, out: match(index, m.rgba, m.w, m.h, m.guided) });
       } catch (err) { root.postMessage({ id: m.id, err: String(err && err.message || err) }); }
