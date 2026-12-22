@@ -22,7 +22,7 @@ It is a static web app with no build step.
 Menu names in the Firebase console move around now and then.
 
 The web apiKey is not a secret: it only identifies the project, and the rules let each account read only its own data. GitHub may still send an alert about it. Never publish a Firebase *service account* file.
-Once you have your account, you can block new ones: Authentication > Settings > User actions > switch off "Enable create".
+Once you have your account, block new ones: Authentication > Settings > User actions > switch off "Enable create", and set `newAccounts: false` in `config.js`.
 
 ## 3. Install on the phone
 - iPhone: open the address in Safari, tap Share, then Add to Home Screen.

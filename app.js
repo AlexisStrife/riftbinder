@@ -5,6 +5,7 @@ const view = $('#view'), sheet = $('#card'), DOMAINS = ['Fury', 'Calm', 'Mind', 
 const dot = d => DOMAINS.includes(d) ? `<i class="dot" style="--d:var(--${d.toLowerCase()})"></i>` : '';
 const VARIANT = { alternate: 'Alternate art', overnumbered: 'Overnumbered', signature: 'Signature', showcase: 'Showcase' };
 let leave = null; // cleanup for the current screen
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.closest('.pic')?.classList.add('gone'); }, true);
 
 /* ---------- small helpers ---------- */
 let toastTimer;
@@ -35,7 +36,7 @@ async function giveFile(name, text, type) {
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const pic = (c, size = 'small') => `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}" onerror="this.parentNode.classList.add('gone')"><span class="alt">${esc(c.name)}</span></span>`;
+const pic = (c, size = 'small') => `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}"><span class="alt">${esc(c.name)}</span></span>`;
 function tile(c, o = {}) {
   const n = o.list ? count(o.list.cards[c.id]) : owned(c.id);
   return `<button class="tile${o.dim && !n ? ' dim' : ''}${o.on ? ' on' : ''}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.set)} ${esc(c.no)}${n ? ', ' + n + ' copies' : ''}">${n ? `<span class="qty num">${n}</span>` : ''}${pic(c)}
@@ -360,7 +361,7 @@ function accountBox(el) {
   }
   el.innerHTML = `<h3>Account</h3><p class="soft small">Sign in on each device to see the same collections on all of them. Cards already on this device are added to your account.</p>
     <form id="acc" style="display:grid;gap:10px"><input id="em" type="email" aria-label="Email" placeholder="Email" autocomplete="username" autocapitalize="none" required><input id="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" minlength="6" required>
-    <p id="err" role="alert" style="color:var(--bad)" hidden></p><div class="links"><button class="main" value="signIn">Sign in</button><button value="signUp">Create account</button><button type="button" class="bare" id="forgot">Forgot password</button></div></form>`;
+    <p id="err" role="alert" style="color:var(--bad)" hidden></p><div class="links"><button class="main" value="signIn">Sign in</button>${FIREBASE.newAccounts === false ? '' : '<button value="signUp">Create account</button>'}<button type="button" class="bare" id="forgot">Forgot password</button></div></form>`;
   const f = $('#acc', el), show = m => { const e = $('#err', el); e.textContent = m; e.hidden = !m; };
   f.onsubmit = async e => {
     e.preventDefault(); show(''); const b = $$('button', f); b.forEach(x => x.disabled = true);
