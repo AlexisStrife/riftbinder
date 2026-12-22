@@ -53,43 +53,37 @@ function pour(el, cards, opt) {
 }
 
 /* ---------- cards ---------- */
-const filt = { q: '', set: '', type: '', rarity: '', dom: '', have: '', sort: 'set' };
-const SORTS = {
-  set: null, name: (a, b) => a.name.localeCompare(b.name),
-  high: (a, b) => (headline(b) ?? -1) - (headline(a) ?? -1), low: (a, b) => (headline(a) ?? 1e9) - (headline(b) ?? 1e9)
-};
-function filtered(cards, f = filt) {
-  let r = cards.filter(c => (!f.set || c.set === f.set) && (!f.type || c.type === f.type) && (!f.rarity || c.rarity === f.rarity) && (!f.dom || c.domains.includes(f.dom)) && (!f.have || (f.have === 'yes') === owned(c.id) > 0));
-  r = searchCards(r, f.q);
-  return SORTS[f.sort] ? r.slice().sort(SORTS[f.sort]) : r;
+const filt = newFilter(), listFilters = {};
+const SORT_NAMES = { new: 'Latest added', set: 'Set and number', name: 'Name', cost: 'Cost', high: 'Price: high', low: 'Price: low' };
+const sortBox = (f, keys) => `<select id="sort" aria-label="Sort">${keys.map(k => `<option value="${k}"${k === f.sort ? ' selected' : ''}>${SORT_NAMES[k]}</option>`).join('')}</select>`;
+const filterButton = '<button id="filt"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filters</span></button>';
+// Search, sort and filters, shared by All cards and collections. `cards` returns what there is to choose from.
+function browse(f, list, cards, empty) {
+  let stop = () => {}, t; const grid = $('#grid');
+  const draw = () => {
+    stop(); const r = applyFilter(cards(), f, list), n = filterCount(f);
+    $('#filt span').textContent = n ? `Filters (${n})` : 'Filters'; $('#filt').classList.toggle('main', !!n); filterChips($('#on'), f, draw);
+    if (list) { let q = 0, v = 0; for (const c of r) for (const x of ['normal', 'foil']) if (!f.on.finish?.length || f.on.finish.includes(x)) { const k = list.cards[c.id]?.[x] || 0; q += k; v += k * (priceOf(c, x) || 0); } $('#n').textContent = n || f.q ? `Showing ${q.toLocaleString('en')} ${q === 1 ? 'card' : 'cards'}, ${r.length} different, ${money(v)}` : ''; }
+    else $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
+    stop = pour(grid, r, { list });
+    if (!r.length) {
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${cards().length ? '<p>No cards match this search and these filters.</p><button id="clr">Clear all</button>' : empty}</div>`;
+      if ($('#clr')) $('#clr').onclick = () => { clearFilter(f); f.q = $('#q').value = ''; draw(); };
+    }
+  };
+  const top = () => { const y = $('.bar').offsetTop; if (scrollY > y) scrollTo(0, y); };
+  $('#q').oninput = e => { f.q = e.target.value; clearTimeout(t); t = setTimeout(() => { draw(); top(); }, 120); };
+  $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $('#sort').onchange = e => { f.sort = e.target.value; draw(); };
+  $('#filt').onclick = () => openFilters(cards(), f, list, () => { draw(); top(); });
+  draw(); leave = () => { stop(); clearTimeout(t); };
 }
-const options = (all, list, v) => `<option value="">${all}</option>` + list.map(([k, n]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(n)}</option>`).join('');
-const uniq = f => [...new Set(catalog.cards.map(f))].filter(Boolean).sort().map(x => [x, x]);
 function cardsScreen() {
-  const codes = new Set(catalog.cards.map(c => c.set));
   view.innerHTML = `<div class="head"><h1>All cards</h1><span class="soft num" id="n"></span></div>
   <div class="bar"><input type="search" id="q" placeholder="Search by name or number" aria-label="Search cards" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(filt.q)}">
-  <div class="chips">
-    <select data-f="set" aria-label="Set">${options('All sets', catalog.sets.filter(s => codes.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)).map(s => [s.code, s.name]), filt.set)}</select>
-    <select data-f="sort" aria-label="Sort">${[['set', 'Newest set'], ['name', 'Name'], ['high', 'Price: high'], ['low', 'Price: low']].map(([k, n]) => `<option value="${k}"${k === filt.sort ? ' selected' : ''}>${n}</option>`).join('')}</select>
-    <select data-f="have" aria-label="Owned">${options('Owned or not', [['yes', 'Owned'], ['no', 'Missing']], filt.have)}</select>
-    <select data-f="type" aria-label="Type">${options('All types', uniq(c => c.type), filt.type)}</select>
-    <select data-f="rarity" aria-label="Rarity">${options('All rarities', uniq(c => c.rarity), filt.rarity)}</select>
-  </div>
-  <div class="chips">${DOMAINS.map(d => `<button class="chip" data-dom="${d}" aria-pressed="${filt.dom === d}">${dot(d)}${d}</button>`).join('')}</div></div>
+  <div class="chips">${filterButton}${sortBox(filt, ['set', 'name', 'cost', 'high', 'low'])}</div><div class="chips" id="on"></div></div>
   <div class="grid" id="grid"></div>`;
-  let stop = () => {}, t;
-  const draw = () => {
-    stop(); const r = filtered(catalog.cards); $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
-    stop = pour($('#grid'), r);
-    if (!r.length) { $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>No cards match this search and these filters.</p><button id="clr">Clear all</button></div>`; $('#clr').onclick = () => { Object.assign(filt, { q: '', set: '', type: '', rarity: '', dom: '', have: '' }); cardsScreen(); }; }
-  };
-  $('#q').oninput = e => { filt.q = e.target.value; clearTimeout(t); t = setTimeout(() => { draw(); if (scrollY > 90) scrollTo(0, 0); }, 120); };
-  $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
-  $$('[data-f]').forEach(s => s.onchange = () => { filt[s.dataset.f] = s.value; draw(); });
-  $$('[data-dom]').forEach(b => b.onclick = () => { filt.dom = filt.dom === b.dataset.dom ? '' : b.dataset.dom; $$('[data-dom]').forEach(x => x.setAttribute('aria-pressed', x.dataset.dom === filt.dom)); draw(); });
-  draw(); leave = () => { stop(); clearTimeout(t); };
-  return draw;
+  browse(filt, null, () => catalog.cards, '');
 }
 
 /* ---------- sets ---------- */
@@ -100,7 +94,7 @@ function setsScreen() {
     const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
     return `<a class="row" href="#cards" data-set="${esc(s.code)}"><span class="top"><h2>${esc(s.name)}</h2><span class="num">${got} / ${all.length}</span></span><span class="meter"><i style="width:${got / all.length * 100}%"></i></span><span class="soft small">${esc(s.code)} · ${when}</span></a>`;
   }).join('') + '</div>';
-  $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, { q: '', set: a.dataset.set, type: '', rarity: '', dom: '', have: '', sort: 'set' }));
+  $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, newFilter(), { on: { set: [a.dataset.set] } }));
 }
 
 /* ---------- collections ---------- */
@@ -120,21 +114,12 @@ function listsScreen() {
 }
 function listScreen(id) {
   const l = listOf(id); if (!l) { location.hash = 'lists'; return; }
-  const w = worth(l), others = mine.lists.filter(x => x !== l && x.kind === l.kind);
+  const f = listFilters[id] ||= newFilter('new'), w = worth(l), others = mine.lists.filter(x => x !== l && x.kind === l.kind);
   view.innerHTML = `<div class="head"><h1>${esc(l.name)}</h1><a class="btn" href="#lists">All</a></div>
   <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div></div>
-  <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off">
-  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select>${others.length && w.n ? '<button id="mix">Merge into…</button>' : ''}<button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
+  <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(f.q)}">
+  <div class="chips">${filterButton}${sortBox(f, ['new', 'set', 'name', 'cost', 'high', 'low'])}${others.length && w.n ? '<button id="mix">Merge into…</button>' : ''}<button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div><div class="chips" id="on"></div></div><p class="soft num" id="n" role="status"></p>
   <div class="grid" id="grid"></div>`;
-  let stop = () => {};
-  const draw = () => {
-    stop(); const have = Object.keys(l.cards).filter(i => count(l.cards[i])).map(i => catalog.byId.get(i)).filter(Boolean), s = $('#sort').value;
-    let r = searchCards(s === 'set' ? catalog.cards.filter(c => count(l.cards[c.id])) : have, $('#q').value);
-    if (s === 'new') r = r.slice().sort((a, b) => (l.cards[b.id]?.at || 0) - (l.cards[a.id]?.at || 0)); else if (SORTS[s]) r = r.slice().sort(SORTS[s]);
-    stop = pour($('#grid'), r, { list: l });
-    if (!r.length) $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>${have.length ? 'Nothing here matches that search.' : 'This collection is empty. Scan a card, or find one by name.'}</p>${have.length ? '' : '<a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>'}</div>`;
-  };
-  $('#q').oninput = draw; $('#sort').onchange = draw;
   if ($('#mix')) $('#mix').onclick = async () => {
     const r = await ask({ title: `Merge ${l.name}`, body: `Its ${w.n.toLocaleString('en')} ${w.n === 1 ? 'card is' : 'cards are'} added to what the other collection already has. ${l.name} is then removed, so nothing is counted twice.`, choices: { label: 'Add them to', of: others.map(x => [x.id, x.name]) }, ok: 'Merge' });
     const from = listOf(id), to = r && listOf(r.pick); if (!from || !to) return;
@@ -147,7 +132,7 @@ function listScreen(id) {
     if (!await ask({ title: `Delete ${l.name}?`, body: `This removes the collection and the ${w.n} cards recorded in it. It cannot be undone.`, ok: 'Delete', danger: true })) return;
     mine.dead[id] = stamp(l.m); mine.lists = mine.lists.filter(x => x.id !== id); if (mine.last === id) mine.last = mine.lists[0].id; await guard(save()); location.hash = 'lists';
   };
-  draw(); leave = () => stop();
+  browse(f, l, () => catalog.cards.filter(c => count(l.cards[c.id])), '<p>This collection is empty. Scan a card, or find one by name.</p><a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>');
 }
 
 /* ---------- card sheet ---------- */
@@ -382,7 +367,7 @@ function accountBox(el) {
 let waiting = false;
 function onRemoteChange() {
   const h = location.hash;
-  if (sheet.open || $('#ask').open || h === '#scan' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
+  if (sheet.open || $('#filters').open || $('#ask').open || h === '#scan' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
   waiting = false; const y = scrollY, n = $$('#view .tile').length;
   if (/^#(sets|lists|list-.+)$/.test(h)) { route(); scrollTo(0, y); }
   else if (n) $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card); if (!c) return; const d = document.createElement('div'); d.innerHTML = tile(c); t.replaceWith(d.firstElementChild); });
@@ -392,7 +377,7 @@ sheet.addEventListener('close', () => setTimeout(() => waiting && onRemoteChange
 
 /* ---------- start ---------- */
 function route() {
-  leave?.(); leave = null; if (sheet.open) sheet.close();
+  leave?.(); leave = null; if (sheet.open) sheet.close(); if ($('#filters').open) { $('#filters').onclose = null; $('#filters').close(); }
   const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') || h === 'import' ? 'lists' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();

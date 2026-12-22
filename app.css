@@ -75,3 +75,11 @@ table{width:100%;border-collapse:collapse;font-size:15px}th{text-align:right;fon
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.spin{animation-duration:4s}}
 .set>select,.set>button{flex:none}
 [hidden]{display:none!important}
+#filters{position:fixed;inset:auto 0 0;width:100%;max-width:640px;margin:0 auto;border-radius:20px 20px 0 0;height:min(88dvh,820px);overflow:hidden}
+#filters[open]{display:flex;flex-direction:column}@media(min-width:800px){#filters{inset:0;margin:auto;border-radius:20px}}
+.fhead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.fbody{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:14px 16px;display:grid;gap:18px;align-content:start}
+.ffoot{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}.ffoot button{width:100%;min-height:50px}
+fieldset{border:0;padding:0;margin:0}#filters legend{font:700 17px Saira,sans-serif;padding:0;margin-bottom:8px}.opts{display:flex;flex-wrap:wrap;gap:8px}.opts input{flex:1;width:120px}
+#filters .chip[aria-pressed=true]{background:var(--gold);color:var(--on-gold);border-color:var(--gold)}#filters .chip[aria-pressed=true] .soft{color:inherit}.chip .num{font-size:14px}.chip.none{opacity:.45}
+#filters details fieldset{margin-top:16px}summary{cursor:pointer;min-height:44px;display:list-item;padding-top:10px;font-weight:600}.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
