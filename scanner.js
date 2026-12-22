@@ -277,7 +277,7 @@
       size = base[base.length >> 1];
       take(found, D.filter(d => Math.abs(tall(d.quad) / size - 1) < .3), SURE);
     }
-    const fits = d => Math.abs(tall(d.quad) / size - 1) < .3, min = opt.at ? .4 : opt.min || .72;
+    const fits = d => Math.abs(tall(d.quad) / size - 1) < .3, min = opt.at ? .45 : .7;
     const rounds = opt.at ? [[[0, 90, 180, 270], [-7, 0, 7], .12, [.92, 1.04]]] : [[[0], [-7, 0, 7], .14, [.94, 1.05]], [[90, 270, 180], [-4, 4], .15, [1]], [[0], [-14, 14], .16, [1]]];
     for (const [turns, tilts, st, scales] of rounds) {
       let W = []; for (const k of scales) W = W.concat(sweep(size * k, turns, tilts, st, near(found), opt.at));

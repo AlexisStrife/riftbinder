@@ -214,7 +214,7 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-card
 /* ---------- scan ---------- */
 function scanScreen() {
   let stream = null, gone = false, busy = false, photo = null, box = null;
-  view.innerHTML = `<div class="head"><h1>Scan a card</h1><span class="soft small" id="prog" role="status"></span></div>
+  view.innerHTML = `<div class="head"><h1>Scan a card</h1><span class="soft small" id="prog" role="status"></span></div>${scanModes('scan')}
   <div class="cam" id="cam"><div class="msg" id="msg"><span class="spin"></span></div></div>
   <div class="shoot"><button id="lib">From photos</button><button id="go" class="main" disabled>Scan</button></div>
   <input type="file" id="file" accept="image/*" hidden><p class="soft small" style="text-align:center;margin-top:10px" id="hint">Fill the frame with one card. Avoid strong reflections.</p>
@@ -367,7 +367,7 @@ function accountBox(el) {
 let waiting = false;
 function onRemoteChange() {
   const h = location.hash;
-  if (sheet.open || $('#filters').open || $('#ask').open || h === '#scan' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
+  if (sheet.open || $('#filters').open || $('#ask').open || h === '#scan' || h === '#table' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
   waiting = false; const y = scrollY, n = $$('#view .tile').length;
   if (/^#(sets|lists|list-.+)$/.test(h)) { route(); scrollTo(0, y); }
   else if (n) $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card); if (!c) return; const d = document.createElement('div'); d.innerHTML = tile(c); t.replaceWith(d.firstElementChild); });
@@ -378,9 +378,9 @@ sheet.addEventListener('close', () => setTimeout(() => waiting && onRemoteChange
 /* ---------- start ---------- */
 function route() {
   leave?.(); leave = null; if (sheet.open) sheet.close(); if ($('#filters').open) { $('#filters').onclose = null; $('#filters').close(); }
-  const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') || h === 'import' ? 'lists' : h;
+  const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
+  ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
   scrollTo(0, 0);
 }
 async function start() {
