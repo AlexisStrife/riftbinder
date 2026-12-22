@@ -185,7 +185,7 @@ function openCard(id) {
     <div><table><thead><tr><th>${eur ? 'Cardmarket' : 'TCGplayer'}</th><th>${eur ? 'Trend' : 'Market'}</th><th>Lowest</th></tr></thead><tbody>${c.finishes.map(f => `<tr><td>${f === 'foil' ? 'Foil' : 'Normal'}</td><td class="num">${cell(c.p[f][mine.currency])}</td><td class="num">${cell(c.p[f][mine.currency + 'Low'])}</td></tr>`).join('')}</tbody></table></div>
     <div class="chart" id="chart"></div>
     ${c.text ? `<p class="rules">${symbols(c.text)}</p>` : ''}${c.flavour ? `<p class="soft rules"><i>${esc(c.flavour)}</i></p>` : ''}
-    <p class="soft small">${c.artist ? 'Art by ' + esc(c.artist) : ''}${c.tags.length ? ' · ' + c.tags.map(esc).join(', ') : ''}</p>
+    <p class="soft small">${[c.artist && 'Art by ' + esc(c.artist), c.tags.map(esc).join(', ')].filter(Boolean).join(' · ')}</p>
     <div class="links">${c.tcgId ? `<a class="btn" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${encodeURIComponent(c.tcgId)}">TCGplayer</a>` : ''}${/^https:\/\/www\.cardmarket\.com\//.test(c.cmUrl || '') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(c.cmUrl)}">Cardmarket</a>` : ''}</div>
   </div></div>
   ${kin.length > 1 ? `<div><h3>Other printings</h3><div class="strip">${kin.map(x => tile(x, { on: x === c })).join('')}</div></div>` : ''}</div>`;
