@@ -1,0 +1,409 @@
+/* Screens and interaction. */
+const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const view = $('#view'), sheet = $('#card'), DOMAINS = ['Fury', 'Calm', 'Mind', 'Body', 'Chaos', 'Order', 'Colorless'];
+const dot = d => DOMAINS.includes(d) ? `<i class="dot" style="--d:var(--${d.toLowerCase()})"></i>` : '';
+const VARIANT = { alternate: 'Alternate art', overnumbered: 'Overnumbered', signature: 'Signature', showcase: 'Showcase' };
+let leave = null; // cleanup for the current screen
+
+/* ---------- small helpers ---------- */
+let toastTimer;
+function toast(msg, act, fn) {
+  const t = $('#toast'); t.textContent = msg;
+  if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = () => { t.classList.remove('on'); fn(); }; t.append(b); }
+  // an open modal dialog covers the page, so the message moves into it
+  (sheet.open ? sheet : document.body).append(t);
+  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), act ? 5000 : 2600);
+}
+const guard = p => p.catch(e => toast('Could not save: ' + (e.message || 'storage is full')));
+function ask({ title, body = '', field, choices, ok = 'Save', danger }) {
+  const d = $('#ask');
+  d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ''}
+    ${field ? `<label>${esc(field.label)}<input id="ask-in" maxlength="60" required value="${esc(field.value || '')}"></label>` : ''}
+    ${choices ? `<label>${esc(choices.label)}<select id="ask-sel">${choices.of.map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join('')}</select></label>` : ''}
+    <div class="go"><button type="button" data-no>Cancel</button><button class="${danger ? 'danger' : 'main'}" value="ok">${esc(ok)}</button></div></form>`;
+  return new Promise(done => {
+    d.returnValue = ''; $('[data-no]', d).onclick = () => d.close('');
+    d.onclose = () => done(d.returnValue === 'ok' ? { text: $('#ask-in', d)?.value.trim(), pick: $('#ask-sel', d)?.value } : null);
+    d.showModal();
+  });
+}
+async function giveFile(name, text, type) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+const pic = (c, size = 'small') => `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}" onerror="this.parentNode.classList.add('gone')"><span class="alt">${esc(c.name)}</span></span>`;
+function tile(c, o = {}) {
+  const n = o.list ? count(o.list.cards[c.id]) : owned(c.id);
+  return `<button class="tile${o.dim && !n ? ' dim' : ''}${o.on ? ' on' : ''}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.set)} ${esc(c.no)}${n ? ', ' + n + ' copies' : ''}">${n ? `<span class="qty num">${n}</span>` : ''}${pic(c)}
+    <span class="nm">${esc(c.name)}</span><span class="ft"><span>${esc(c.set)} ${esc(c.no)}</span><b class="num">${headline(c) == null ? '–' : money(headline(c))}</b></span></button>`;
+}
+// Draws a long list 60 tiles at a time as it is scrolled.
+function pour(el, cards, opt) {
+  let at = 0; const end = document.createElement('div'); end.style.height = '1px';
+  el.innerHTML = ''; el.after(end);
+  const more = () => { el.insertAdjacentHTML('beforeend', cards.slice(at, at += 60).map(c => tile(c, opt)).join('')); if (at >= cards.length) io.disconnect(); };
+  const io = new IntersectionObserver(e => e[0].isIntersecting && more(), { rootMargin: '900px' });
+  more(); if (at < cards.length) io.observe(end);
+  return () => { io.disconnect(); end.remove(); };
+}
+
+/* ---------- cards ---------- */
+const filt = { q: '', set: '', type: '', rarity: '', dom: '', have: '', sort: 'set' };
+const SORTS = {
+  set: null, name: (a, b) => a.name.localeCompare(b.name),
+  high: (a, b) => (headline(b) ?? -1) - (headline(a) ?? -1), low: (a, b) => (headline(a) ?? 1e9) - (headline(b) ?? 1e9)
+};
+function filtered(cards, f = filt) {
+  let r = cards.filter(c => (!f.set || c.set === f.set) && (!f.type || c.type === f.type) && (!f.rarity || c.rarity === f.rarity) && (!f.dom || c.domains.includes(f.dom)) && (!f.have || (f.have === 'yes') === owned(c.id) > 0));
+  r = searchCards(r, f.q);
+  return SORTS[f.sort] ? r.slice().sort(SORTS[f.sort]) : r;
+}
+const options = (all, list, v) => `<option value="">${all}</option>` + list.map(([k, n]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(n)}</option>`).join('');
+const uniq = f => [...new Set(catalog.cards.map(f))].filter(Boolean).sort().map(x => [x, x]);
+function cardsScreen() {
+  const codes = new Set(catalog.cards.map(c => c.set));
+  view.innerHTML = `<div class="head"><h1>All cards</h1><span class="soft num" id="n"></span></div>
+  <div class="bar"><input type="search" id="q" placeholder="Search by name or number" aria-label="Search cards" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(filt.q)}">
+  <div class="chips">
+    <select data-f="set" aria-label="Set">${options('All sets', catalog.sets.filter(s => codes.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)).map(s => [s.code, s.name]), filt.set)}</select>
+    <select data-f="sort" aria-label="Sort">${[['set', 'Newest set'], ['name', 'Name'], ['high', 'Price: high'], ['low', 'Price: low']].map(([k, n]) => `<option value="${k}"${k === filt.sort ? ' selected' : ''}>${n}</option>`).join('')}</select>
+    <select data-f="have" aria-label="Owned">${options('Owned or not', [['yes', 'Owned'], ['no', 'Missing']], filt.have)}</select>
+    <select data-f="type" aria-label="Type">${options('All types', uniq(c => c.type), filt.type)}</select>
+    <select data-f="rarity" aria-label="Rarity">${options('All rarities', uniq(c => c.rarity), filt.rarity)}</select>
+  </div>
+  <div class="chips">${DOMAINS.map(d => `<button class="chip" data-dom="${d}" aria-pressed="${filt.dom === d}">${dot(d)}${d}</button>`).join('')}</div></div>
+  <div class="grid" id="grid"></div>`;
+  let stop = () => {}, t;
+  const draw = () => {
+    stop(); const r = filtered(catalog.cards); $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
+    stop = pour($('#grid'), r);
+    if (!r.length) { $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>No cards match this search and these filters.</p><button id="clr">Clear all</button></div>`; $('#clr').onclick = () => { Object.assign(filt, { q: '', set: '', type: '', rarity: '', dom: '', have: '' }); cardsScreen(); }; }
+  };
+  $('#q').oninput = e => { filt.q = e.target.value; clearTimeout(t); t = setTimeout(() => { draw(); if (scrollY > 90) scrollTo(0, 0); }, 120); };
+  $('#q').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $$('[data-f]').forEach(s => s.onchange = () => { filt[s.dataset.f] = s.value; draw(); });
+  $$('[data-dom]').forEach(b => b.onclick = () => { filt.dom = filt.dom === b.dataset.dom ? '' : b.dataset.dom; $$('[data-dom]').forEach(x => x.setAttribute('aria-pressed', x.dataset.dom === filt.dom)); draw(); });
+  draw(); leave = () => { stop(); clearTimeout(t); };
+  return draw;
+}
+
+/* ---------- sets ---------- */
+function setsScreen() {
+  const by = new Map(); for (const c of catalog.cards) { if (!by.has(c.set)) by.set(c.set, []); by.get(c.set).push(c); }
+  view.innerHTML = `<div class="head"><h1>Sets</h1></div><div class="rows">` + catalog.sets.filter(s => by.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)).map(s => {
+    const all = by.get(s.code), got = all.filter(c => owned(c.id)).length, today = new Date().toLocaleDateString('en-CA');
+    const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+    return `<a class="row" href="#cards" data-set="${esc(s.code)}"><span class="top"><h2>${esc(s.name)}</h2><span class="num">${got} / ${all.length}</span></span><span class="meter"><i style="width:${got / all.length * 100}%"></i></span><span class="soft small">${esc(s.code)} · ${when}</span></a>`;
+  }).join('') + '</div>';
+  $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, { q: '', set: a.dataset.set, type: '', rarity: '', dom: '', have: '', sort: 'set' }));
+}
+
+/* ---------- collections ---------- */
+async function newList() {
+  const r = await ask({ title: 'New collection', field: { label: 'Name' }, choices: { label: 'What it holds', of: [['own', 'Cards I own'], ['want', 'Wishlist (not counted as owned)']] }, ok: 'Create' });
+  if (!r?.text) return null;
+  const l = { id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: r.text, kind: r.pick, m: Date.now(), cards: {} };
+  mine.lists.push(l); mine.last = l.id; await guard(save()); return l;
+}
+function listsScreen() {
+  const own = mine.lists.filter(l => l.kind === 'own').map(worth), sum = k => own.reduce((a, w) => a + w[k], 0);
+  const kinds = catalog.cards.filter(c => owned(c.id)).length;
+  view.innerHTML = `<div class="head"><h1>My collections</h1><button id="new" class="main">New</button></div>
+  <div class="total"><div><span class="num">${money(sum('v'))}</span><small class="soft">market value</small></div><div><span class="num">${sum('n')}</span><small class="soft">cards owned</small></div><div><span class="num">${kinds}</span><small class="soft">different cards</small></div></div>
+  <div class="rows">${mine.lists.map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : ''}</span></a>`; }).join('')}</div>`;
+  $('#new').onclick = async () => { const l = await newList(); if (l) location.hash = 'list-' + l.id; };
+}
+function listScreen(id) {
+  const l = listOf(id); if (!l) { location.hash = 'lists'; return; }
+  const w = worth(l);
+  view.innerHTML = `<div class="head"><h1>${esc(l.name)}</h1><a class="btn" href="#lists">All</a></div>
+  <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div></div>
+  <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off">
+  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select><button id="ren">Rename</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
+  <div class="grid" id="grid"></div>`;
+  let stop = () => {};
+  const draw = () => {
+    stop(); const have = Object.keys(l.cards).filter(i => count(l.cards[i])).map(i => catalog.byId.get(i)).filter(Boolean), s = $('#sort').value;
+    let r = searchCards(s === 'set' ? catalog.cards.filter(c => count(l.cards[c.id])) : have, $('#q').value);
+    if (s === 'new') r = r.slice().sort((a, b) => (l.cards[b.id]?.at || 0) - (l.cards[a.id]?.at || 0)); else if (SORTS[s]) r = r.slice().sort(SORTS[s]);
+    stop = pour($('#grid'), r, { list: l });
+    if (!r.length) $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>${have.length ? 'Nothing here matches that search.' : 'This collection is empty. Scan a card, or find one by name.'}</p>${have.length ? '' : '<a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>'}</div>`;
+  };
+  $('#q').oninput = draw; $('#sort').onchange = draw;
+  $('#ren').onclick = async () => { const r = await ask({ title: 'Rename collection', field: { label: 'Name', value: l.name } }); if (r?.text) { l.name = r.text; l.m = stamp(l.m); await guard(save()); listScreen(id); } };
+  if ($('#del')) $('#del').onclick = async () => {
+    if (!await ask({ title: `Delete ${l.name}?`, body: `This removes the collection and the ${w.n} cards recorded in it. It cannot be undone.`, ok: 'Delete', danger: true })) return;
+    mine.dead[id] = stamp(l.m); mine.lists = mine.lists.filter(x => x.id !== id); if (mine.last === id) mine.last = mine.lists[0].id; await guard(save()); location.hash = 'lists';
+  };
+  draw(); leave = () => stop();
+}
+
+/* ---------- card sheet ---------- */
+const symbols = t => esc(t).replace(/:rb_(energy|rune)_(\w+?):|:rb_(might|exhaust):/g, (m, k, v, w) => {
+  if (w) return `<b class="sym">${w === 'might' ? 'Might' : 'Exhaust'}</b>`;
+  if (k === 'energy') return `<b class="sym">${v}</b>`;
+  const n = v[0].toUpperCase() + v.slice(1);
+  return DOMAINS.includes(n) ? `<b class="sym" style="--d:var(--${v});--s:#fff">${n}</b>` : '<b class="sym">Any rune</b>';
+}).replace(/\[([^\]\n]{1,40})\]/g, '<b>$1</b>');
+function ownBox(c) {
+  const l = target(), q = l.cards[c.id] || {}, F = [...new Set([...c.finishes, ...['normal', 'foil'].filter(f => q[f])])];
+  return `<label class="soft small" for="into">Add to</label><select id="into">${mine.lists.map(x => `<option value="${esc(x.id)}"${x === l ? ' selected' : ''}>${esc(x.name)}${x.kind === 'want' ? ' (wishlist)' : ''}</option>`).join('')}<option value="+new">New collection…</option></select>
+  ${F.map(f => `<div class="step"><span>${f === 'foil' ? 'Foil' : 'Normal'} <span class="soft num">${priceOf(c, f) == null ? '' : money(priceOf(c, f))}</span></span><div><button data-step="-1" data-fin="${f}" aria-label="Remove one ${f}"${q[f] ? '' : ' disabled'}>−</button><span class="num">${q[f] || 0}</span><button data-step="1" data-fin="${f}" aria-label="Add one ${f}">+</button></div></div>`).join('')}
+  <span class="soft small"><span class="tot">${owned(c.id)}</span> owned across all collections</span>`;
+}
+function wireOwn(el, c, after = () => {}) {
+  const draw = () => { el.innerHTML = ownBox(c); };
+  el.onclick = async e => {
+    const b = e.target.closest('[data-step]'); if (!b) return;
+    const l = target(), f = b.dataset.fin, saved = setQty(l, c.id, f, (l.cards[c.id]?.[f] || 0) + +b.dataset.step);
+    // update in place: replacing the buttons would swallow quick repeated taps
+    const n = l.cards[c.id]?.[f] || 0, [less, num] = b.parentNode.children;
+    num.textContent = n; less.disabled = !n; $('.tot', el).textContent = owned(c.id);
+    await guard(saved); after(l);
+  };
+  el.onchange = async e => {
+    if (e.target.id !== 'into') return;
+    if (e.target.value === '+new') await newList(); else { mine.last = e.target.value; await guard(save()); }
+    draw(); after();
+  };
+  draw();
+}
+let shown = null;
+function openCard(id) {
+  const c = catalog.byId.get(id); if (!c) return; shown = id;
+  const kin = catalog.cards.filter(x => x.oracle === c.oracle), eur = mine.currency === 'eur';
+  const cell = v => v == null ? '–' : money(v);
+  sheet.innerHTML = `<div class="sheet"><button class="x" aria-label="Close">✕</button>
+  <div class="duo">${pic(c, 'normal')}<div class="info">
+    <div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div>
+    <div class="facts">${c.domains.map(d => `<span>${dot(d)}${esc(d)}</span>`).join('')}<span>${esc([c.sup, c.type].filter(Boolean).join(' '))}</span><span>${esc(c.rarity)}</span>${[['energy', 'Energy'], ['power', 'Power'], ['might', 'Might']].filter(([k]) => c[k] != null).map(([k, n]) => `<span><span class="soft">${n}</span> <b class="num">${esc(c[k])}</b></span>`).join('')}</div>
+    <div class="own" id="own"></div>
+    <div><table><thead><tr><th>${eur ? 'Cardmarket' : 'TCGplayer'}</th><th>${eur ? 'Trend' : 'Market'}</th><th>Lowest</th></tr></thead><tbody>${c.finishes.map(f => `<tr><td>${f === 'foil' ? 'Foil' : 'Normal'}</td><td class="num">${cell(c.p[f][mine.currency])}</td><td class="num">${cell(c.p[f][mine.currency + 'Low'])}</td></tr>`).join('')}</tbody></table></div>
+    <div class="chart" id="chart"></div>
+    ${c.text ? `<p class="rules">${symbols(c.text)}</p>` : ''}${c.flavour ? `<p class="soft rules"><i>${esc(c.flavour)}</i></p>` : ''}
+    <p class="soft small">${c.artist ? 'Art by ' + esc(c.artist) : ''}${c.tags.length ? ' · ' + c.tags.map(esc).join(', ') : ''}</p>
+    <div class="links">${c.tcgId ? `<a class="btn" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${encodeURIComponent(c.tcgId)}">TCGplayer</a>` : ''}${/^https:\/\/www\.cardmarket\.com\//.test(c.cmUrl || '') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(c.cmUrl)}">Cardmarket</a>` : ''}</div>
+  </div></div>
+  ${kin.length > 1 ? `<div><h3>Other printings</h3><div class="strip">${kin.map(x => tile(x, { on: x === c })).join('')}</div></div>` : ''}</div>`;
+  $('.x', sheet).onclick = () => sheet.close();
+  wireOwn($('#own', sheet), c, markStale);
+  if (!sheet.open) sheet.showModal(); sheet.scrollTop = 0;
+  drawHistory(c);
+}
+async function drawHistory(c) {
+  const el = $('#chart', sheet);
+  try {
+    const h = await getJSON(`/prices/${encodeURIComponent(c.rid)}/history?range=3m&collector=${encodeURIComponent(c.no)}&slug=${encodeURIComponent(c.slug)}`);
+    if (shown !== c.id || !el.isConnected) return;
+    const s = h.series?.[mine.currency === 'eur' ? 'cardmarket' : 'tcgplayer'] || {};
+    const f = c.finishes.find(f => (s[f] || []).filter(v => v != null).length > 1); if (!f) return;
+    const pts = h.dates.map((d, i) => [d, s[f][i]]).filter(p => typeof p[1] === 'number');
+    const W = 340, H = 100, v = pts.map(p => p[1]), lo = Math.min(...v), hi = Math.max(...v), t = pts.map(p => Date.parse(p[0])), a = t[0], b = t.at(-1);
+    const xy = pts.map((p, i) => `${((t[i] - a) / (b - a || 1) * W).toFixed(1)},${(H - 6 - (hi === lo ? .5 : (p[1] - lo) / (hi - lo)) * (H - 12)).toFixed(1)}`).join(' ');
+    const day = d => new Date(d + 'T12:00').toLocaleDateString('en', { month: 'short', day: 'numeric' });
+    el.innerHTML = `<div class="set"><h3>${f === 'foil' ? 'Foil' : 'Normal'} price since ${day(pts[0][0])}</h3><span class="soft small">${lo === hi ? money(lo) : `${money(lo)} to ${money(hi)}`}</span></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Price from ${money(v[0])} to ${money(v.at(-1))}"><polyline points="${xy}" fill="none" stroke="var(--gold)" stroke-width="2.500" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+  } catch { /* the chart is an extra; the card works without it */ }
+}
+// Quantities changed in the sheet: refresh what is behind it, keeping the scroll position.
+let stale = false; const markStale = () => { stale = true; };
+sheet.addEventListener('close', () => {
+  document.body.append($('#toast')); shown = null;
+  if (stale) { stale = false; $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card), m = location.hash.match(/^#list-(.+)/); if (!c) return; const n = document.createElement('div'); n.innerHTML = tile(c, m ? { list: listOf(m[1]) } : {}); t.replaceWith(n.firstElementChild); }); const g = location.hash.match(/^#list-(.+)/); if (g) { const y = scrollY; listScreen(g[1]); scrollTo(0, y); } }
+});
+sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
+document.addEventListener('click', e => { const t = e.target.closest('[data-card]'); if (t) openCard(t.dataset.card); });
+
+/* ---------- scan ---------- */
+function scanScreen() {
+  let stream = null, gone = false, busy = false, photo = null, box = null;
+  view.innerHTML = `<div class="head"><h1>Scan a card</h1><span class="soft small" id="prog" role="status"></span></div>
+  <div class="cam" id="cam"><div class="msg" id="msg"><span class="spin"></span></div></div>
+  <div class="shoot"><button id="lib">From photos</button><button id="go" class="main" disabled>Scan</button></div>
+  <input type="file" id="file" accept="image/*" hidden><p class="soft small" style="text-align:center;margin-top:10px" id="hint">Fill the frame with one card. Avoid strong reflections.</p>
+  <div id="res"></div>`;
+  const cam = $('#cam'), go = $('#go'), msg = $('#msg');
+  const progress = () => {
+    if (gone) return; $('#prog').textContent = scanner.ready ? '' : `Preparing scanner: ${scanner.done} of ${scanner.total}`;
+    go.disabled = busy || !scanner.ready || !(stream || photo);
+  };
+  scanner.subs.add(progress);
+  scanner.prepare().catch(e => { if (!gone) { $('#prog').textContent = ''; $('#res').innerHTML = `<div class="empty"><p>${esc(e.message)}. Check your connection.</p><button id="again">Try again</button></div>`; $('#again').onclick = () => { leave?.(); scanScreen(); }; } });
+  progress();
+
+  const frameBox = () => { const r = cam.getBoundingClientRect(), h = Math.min(r.height * .84, r.width * .8 / Scanner_ASPECT); return { h, w: h * Scanner_ASPECT, x: (r.width - h * Scanner_ASPECT) / 2, y: (r.height - h) / 2 }; };
+  const place = (f, b) => Object.assign(f.style, { left: b.x + 'px', top: b.y + 'px', width: b.w + 'px', height: b.h + 'px' });
+
+  async function startCamera() {
+    photo = box = null; cam.innerHTML = ''; cam.append(msg); msg.innerHTML = '<span class="spin"></span>'; go.textContent = 'Scan'; $('#lib').textContent = 'From photos'; progress();
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('none');
+      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (gone || photo) { s.getTracks().forEach(t => t.stop()); return; }
+      stream = s; const v = document.createElement('video'); v.playsInline = v.muted = v.autoplay = true; v.srcObject = s;
+      const f = document.createElement('div'); f.className = 'frame'; cam.innerHTML = ''; cam.append(v, f); place(f, frameBox()); await v.play().catch(() => {});
+      progress();
+    } catch (e) {
+      if (gone) return; stream = null;
+      msg.innerHTML = `<p>${e.name === 'NotAllowedError' ? 'Camera access is off for this app. Allow it in your browser settings, or take a photo instead.' : 'No live camera here. Take or choose a photo instead.'}</p><button class="main" id="take">Take a photo</button>`;
+      $('#take').onclick = () => { $('#file').setAttribute('capture', 'environment'); $('#file').click(); };
+    }
+  }
+  const stopCamera = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
+
+  // Cuts the region around `f` (in cam pixels) out of a source drawn with the given scale and offset.
+  function cut(src, scale, ox, oy, f) {
+    const H = 320, W = 240, k = 270 / f.h, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d', { willReadFrequently: true }), sw = W / k / scale, sh = H / k / scale;
+    const sx = (f.x + f.w / 2 - ox) / scale - sw / 2, sy = (f.y + f.h / 2 - oy) / scale - sh / 2;
+    // step down through a mid size so the shrink stays smooth on every browser
+    const mid = document.createElement('canvas'), m = Math.max(1, Math.min(3, Math.round(sw / W))); mid.width = W * m; mid.height = H * m;
+    const mx = mid.getContext('2d'); mx.imageSmoothingQuality = 'high'; mx.drawImage(src, -sx * W * m / sw, -sy * H * m / sh, (src.videoWidth || src.width) * W * m / sw, (src.videoHeight || src.height) * H * m / sh);
+    cx.imageSmoothingQuality = 'high'; cx.drawImage(mid, 0, 0, W, H);
+    return { cv, data: cx.getImageData(0, 0, W, H), guide: { x: (W - 270 * Scanner_ASPECT) / 2, y: 25, w: 270 * Scanner_ASPECT, h: 270 } };
+  }
+  async function run(job) {
+    if (busy) return; busy = true; go.textContent = 'Looking…'; progress();
+    try { const { cv, data, guide } = job(); const r = await scanner.match(data, guide); if (!gone) results(r, cv, !!guide); }
+    catch (e) { toast('Scan failed: ' + e.message); }
+    busy = false; if (!gone) { go.textContent = photo ? 'Scan again' : 'Scan'; progress(); }
+  }
+  go.onclick = () => {
+    const r = cam.getBoundingClientRect();
+    if (photo) return run(() => { const s = Math.min(r.width / photo.width, r.height / photo.height); return cut(photo, s, (r.width - photo.width * s) / 2, (r.height - photo.height * s) / 2, box); });
+    const v = $('video', cam); if (!v?.videoWidth) return toast('The camera is still starting');
+    run(() => { const s = Math.max(r.width / v.videoWidth, r.height / v.videoHeight); return cut(v, s, (r.width - v.videoWidth * s) / 2, (r.height - v.videoHeight * s) / 2, frameBox()); });
+  };
+  $('#lib').onclick = () => { if (photo) return startCamera(); $('#file').removeAttribute('capture'); $('#file').click(); };
+  $('#file').onchange = async e => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    const url = URL.createObjectURL(file), im = new Image();
+    try { await new Promise((ok, no) => { im.onload = ok; im.onerror = () => no(new Error('That file could not be opened as a photo')); im.src = url; }); } catch (x) { URL.revokeObjectURL(url); return toast(x.message); }
+    stopCamera(); const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+    photo = document.createElement('canvas'); photo.className = 'photo'; photo.width = Math.round(im.naturalWidth * k); photo.height = Math.round(im.naturalHeight * k); photo.getContext('2d').drawImage(im, 0, 0, photo.width, photo.height); URL.revokeObjectURL(url);
+    const f = document.createElement('div'); f.className = 'frame'; f.innerHTML = '<i></i>'; cam.innerHTML = ''; cam.append(photo, f); box = frameBox(); place(f, box); drag(f);
+    $('#lib').textContent = 'Use camera'; $('#hint').textContent = 'If the result is wrong, drag the frame onto the card, resize it with the corner handle, and scan again.'; progress();
+    const whole = () => { const s = Math.min(1, 320 / Math.max(photo.width, photo.height)), cv = document.createElement('canvas'); cv.width = Math.round(photo.width * s); cv.height = Math.round(photo.height * s); const cx = cv.getContext('2d', { willReadFrequently: true }); cx.imageSmoothingQuality = 'high'; cx.drawImage(photo, 0, 0, cv.width, cv.height); return { cv, data: cx.getImageData(0, 0, cv.width, cv.height), guide: null }; };
+    try { await scanner.prepare(); if (!gone && photo) run(whole); } catch { /* the message is already on screen */ }
+  };
+  function drag(f) {
+    f.onpointerdown = e => {
+      const size = e.target.tagName === 'I', s = { x: e.clientX, y: e.clientY, b: { ...box } }; f.setPointerCapture(e.pointerId); e.preventDefault();
+      f.onpointermove = m => { const dx = m.clientX - s.x, dy = m.clientY - s.y; if (size) { box.h = Math.max(70, Math.min(cam.clientHeight * 1.2, s.b.h + Math.max(dy, dx / Scanner_ASPECT))); box.w = box.h * Scanner_ASPECT; } else { box.x = s.b.x + dx; box.y = s.b.y + dy; } place(f, box); };
+      f.onpointerup = f.onpointercancel = () => { f.onpointermove = null; };
+    };
+  }
+  function results(r, shot) {
+    const top = r[0], rival = r.find(x => x.card.oracle !== top.card.oracle), sure = top.score > .72 && (!rival || top.score - rival.score > .03);
+    const kin = catalog.cards.filter(c => c.oracle === top.card.oracle && c !== top.card), seen = new Set([top.card.oracle]), rest = [];
+    for (const x of r) if (!seen.has(x.card.oracle)) { seen.add(x.card.oracle); rest.push(x.card); }
+    const pick = c => {
+      const el = $('#res'); el.innerHTML = `<div class="own" style="margin-top:18px"><h2>${sure || c !== top.card ? 'Found it' : 'Best guess'}</h2>
+        ${sure || c !== top.card ? '' : '<p class="soft">This one is not certain. Compare it with your card, or pick another below.</p>'}
+        <div class="found"><button class="tile" data-card="${esc(c.id)}" aria-label="Open ${esc(c.name)}">${pic(c)}</button><div class="info"><div><h2>${esc(c.name)}</h2><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}</p><p class="soft">${esc(c.rarity)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div><button data-card="${esc(c.id)}">All details</button></div></div>
+        <div id="scan-own" style="display:grid;gap:10px"></div></div>
+        ${kin.length || c !== top.card ? `<h3 style="margin-top:18px">Same card, other printings</h3><p class="soft small">Match the number printed at the bottom of your card.</p><div class="strip">${[top.card, ...kin].filter(x => x.oracle === top.card.oracle && x !== c).map(x => alt(x)).join('')}</div>` : ''}
+        ${rest.length ? `<h3 style="margin-top:14px">Not this card?</h3><div class="strip">${rest.slice(0, 8).filter(x => x !== c).map(alt).join('')}</div>` : ''}`;
+      wireOwn($('#scan-own', el), c, l => { if (l) toast(`${l.name}: ${count(l.cards[c.id])} of ${c.name}`); });
+      $$('[data-alt]', el).forEach(b => b.onclick = () => pick(catalog.byId.get(b.dataset.alt)));
+    };
+    const alt = c => `<button class="tile" data-alt="${esc(c.id)}" aria-label="Choose ${esc(c.name)} ${esc(c.set)} ${esc(c.no)}">${pic(c)}<span class="nm">${esc(c.name)}</span><span class="ft"><span>${esc(c.set)} ${esc(c.no)}</span></span></button>`;
+    pick(top.card); $('#res').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  }
+  const resize = () => { const f = $('.frame', cam); if (f && !photo) place(f, frameBox()); };
+  const vis = () => { if (document.hidden) { if (!photo) stopCamera(); } else if (!photo && !stream && !gone) startCamera(); };
+  addEventListener('resize', resize); document.addEventListener('visibilitychange', vis);
+  leave = () => { gone = true; stopCamera(); scanner.subs.delete(progress); removeEventListener('resize', resize); document.removeEventListener('visibilitychange', vis); };
+  startCamera();
+}
+const Scanner_ASPECT = 744 / 1039;
+
+/* ---------- more ---------- */
+function moreScreen() {
+  const standalone = matchMedia('(display-mode:standalone)').matches || navigator.standalone;
+  view.innerHTML = `<div class="head"><h1>More</h1></div><div class="rows" style="grid-template-columns:minmax(0,1fr);max-width:640px">
+  <div class="row set"><div><h3>Prices in</h3><p class="soft small">Dollars use TCGplayer, euros use Cardmarket.</p></div><select id="cur" aria-label="Currency"><option value="usd">US dollars</option><option value="eur"${mine.currency === 'eur' ? ' selected' : ''}>Euros</option></select></div>
+  <div class="row set"><div><h3>Cards and prices</h3><p class="soft small">${catalog.cards.length.toLocaleString('en')} cards. Updated ${new Date(catalog.at).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })}. Checked again after 12 hours.</p></div><button id="ref">Update</button></div>
+  <div class="row" id="acct"></div>
+  <div class="row"><h3>Backup</h3><p class="soft small">${cloud.user ? 'Your collections are saved here and in your account. A backup file is an extra copy.' : 'Your collections live on this device only. Save a backup now and then, and open it on another device to move them.'}</p><div class="links"><button id="exp" class="main">Save backup</button><button id="imp">Open backup</button><button id="csv">Export CSV</button></div><input type="file" id="bk" accept=".json,application/json" hidden></div>
+  ${standalone ? '' : '<div class="row"><h3>Put it on your home screen</h3><p class="soft small">iPhone: open this page in Safari, tap Share, then Add to Home Screen. Android: open the Chrome menu, then Install app. Do this before you start adding cards, because the installed app keeps its own storage.</p></div>'}
+  <p class="soft small">Card data, images and prices come from <a href="https://rifthunt.com" target="_blank" rel="noopener" style="color:inherit">RiftHunt</a>. Photos you scan never leave your device. Riftbinder is an unofficial fan project. It is not endorsed by Riot Games and does not reflect the views of Riot Games or anyone officially involved in Riftbound or League of Legends, which are trademarks of Riot Games, Inc.</p></div>`;
+  const acct = $('#acct'); acct.hidden = !cloud.on;
+  if (cloud.on) { const line = () => { const s = $('#syn', acct); if (s) s.textContent = cloud.status; if (!cloud.user && !$('#acc', acct)) accountBox(acct); }; accountBox(acct); cloud.subs.add(line); leave = () => cloud.subs.delete(line); }
+  $('#cur').onchange = e => { mine.currency = e.target.value; guard(save()); };
+  $('#ref').onclick = async e => { e.target.disabled = true; e.target.textContent = 'Updating…'; try { await refreshCatalog(); scanner.reset(); toast('Cards and prices are up to date'); } catch (x) { toast('Could not update: ' + x.message); } if (location.hash === '#more') moreScreen(); };
+  const d = new Date().toLocaleDateString('en-CA');
+  $('#exp').onclick = () => giveFile(`riftbinder-${d}.json`, JSON.stringify(mine), 'application/json');
+  $('#csv').onclick = () => giveFile(`riftbinder-${d}.csv`, '\ufeff' + toCSV(), 'text/csv');
+  $('#imp').onclick = () => $('#bk').click();
+  $('#bk').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const next = readBackup(await f.text()), n = next.lists.reduce((a, l) => a + Object.values(l.cards).reduce((x, q) => x + count(q), 0), 0);
+      if (!await ask({ title: 'Replace what is here?', body: `The backup holds ${next.lists.length} collections with ${n} cards. It replaces the collections on this device.`, ok: 'Replace' })) return;
+      await applyBackup(next); toast('Backup opened'); moreScreen();
+    } catch (x) { toast(x instanceof SyntaxError ? 'This is not a Riftbinder backup' : x.message); }
+  };
+}
+
+function accountBox(el) {
+  if (cloud.user) {
+    el.innerHTML = `<h3>Account</h3><p style="overflow-wrap:anywhere">${esc(cloud.user.email)}</p><p class="soft small" id="syn" role="status">${esc(cloud.status)}</p><div class="links"><button id="now" class="main">Sync now</button><button id="out">Sign out</button></div>`;
+    $('#now', el).onclick = () => cloud.sync();
+    $('#out', el).onclick = async () => {
+      if (!await ask({ title: 'Sign out?', body: 'Your collections stay on this device and in your account. Changes made while signed out sync when you sign in again.', ok: 'Sign out' })) return;
+      const safe = await cloud.signOut(); toast(safe ? 'Signed out' : 'Signed out. The last changes are only on this device.'); if (location.hash === '#more') moreScreen();
+    }; return;
+  }
+  el.innerHTML = `<h3>Account</h3><p class="soft small">Sign in on each device to see the same collections on all of them. Cards already on this device are added to your account.</p>
+    <form id="acc" style="display:grid;gap:10px"><input id="em" type="email" aria-label="Email" placeholder="Email" autocomplete="username" autocapitalize="none" required><input id="pw" type="password" aria-label="Password" placeholder="Password" autocomplete="current-password" minlength="6" required>
+    <p id="err" role="alert" style="color:var(--bad)" hidden></p><div class="links"><button class="main" value="signIn">Sign in</button><button value="signUp">Create account</button><button type="button" class="bare" id="forgot">Forgot password</button></div></form>`;
+  const f = $('#acc', el), show = m => { const e = $('#err', el); e.textContent = m; e.hidden = !m; };
+  f.onsubmit = async e => {
+    e.preventDefault(); show(''); const b = $$('button', f); b.forEach(x => x.disabled = true);
+    try { await cloud[e.submitter?.value === 'signUp' ? 'signUp' : 'signIn']($('#em', el).value.trim(), $('#pw', el).value); if (location.hash === '#more') moreScreen(); }
+    catch (x) { show(x.message); b.forEach(x => x.disabled = false); }
+  };
+  $('#forgot', el).onclick = async () => { const m = $('#em', el); if (!m.reportValidity()) return; try { await cloud.reset(m.value.trim()); toast('If that account exists, a reset email is on its way'); } catch (x) { show(x.message); } };
+}
+// Another device changed something: redraw, unless the person is in the middle of something.
+let waiting = false;
+function onRemoteChange() {
+  const h = location.hash;
+  if (sheet.open || $('#ask').open || h === '#scan' || h === '#more' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
+  waiting = false; const y = scrollY, n = $$('#view .tile').length;
+  if (/^#(sets|lists|list-.+)$/.test(h)) { route(); scrollTo(0, y); }
+  else if (n) $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card); if (!c) return; const d = document.createElement('div'); d.innerHTML = tile(c); t.replaceWith(d.firstElementChild); });
+}
+document.addEventListener('focusout', () => setTimeout(() => waiting && onRemoteChange(), 300));
+sheet.addEventListener('close', () => setTimeout(() => waiting && onRemoteChange(), 50));
+
+/* ---------- start ---------- */
+function route() {
+  leave?.(); leave = null; if (sheet.open) sheet.close();
+  const h = location.hash.slice(1) || 'cards', tab = h.startsWith('list') ? 'lists' : h;
+  $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
+  scrollTo(0, 0);
+}
+async function start() {
+  view.innerHTML = '<div class="empty"><h1>Riftbinder</h1><p>Loading cards and prices…</p></div>';
+  try {
+    const [m, c] = await Promise.all([store.get('mine'), store.get('catalog')]);
+    if (m) { mine = m; tidy(); } if (c?.cards?.length) useCatalog(c);
+  } catch { toast('This browser is not letting the app save. Turn off private browsing.'); }
+  if (!catalog.cards.length) {
+    try { await refreshCatalog(); } catch (e) {
+      view.innerHTML = `<div class="empty"><h1>No connection</h1><p>The card list could not be loaded. ${esc(e.message)}.</p><button class="main" id="re">Try again</button></div>`; $('#re').onclick = start; return;
+    }
+  } else if (Date.now() - catalog.at > DAY / 2) refreshCatalog().then(() => { scanner.reset(); if (!sheet.open && scrollY < 50 && /^(#cards|#sets|#lists)?$/.test(location.hash) && document.activeElement?.tagName !== 'INPUT') route(); }).catch(() => {});
+  navigator.storage?.persist?.().catch(() => {});
+  onhashchange = route; route(); cloud.start();
+  // get the scanner ready in the background, unless the phone is saving data
+  if (!navigator.connection?.saveData) setTimeout(() => scanner.prepare().catch(() => {}), 2500);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+start();
