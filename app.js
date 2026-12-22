@@ -5,7 +5,10 @@ const view = $('#view'), sheet = $('#card'), DOMAINS = ['Fury', 'Calm', 'Mind', 
 const dot = d => DOMAINS.includes(d) ? `<i class="dot" style="--d:var(--${d.toLowerCase()})"></i>` : '';
 const VARIANT = { alternate: 'Alternate art', overnumbered: 'Overnumbered', signature: 'Signature', showcase: 'Showcase' };
 let leave = null; // cleanup for the current screen
-document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.closest('.pic')?.classList.add('gone'); }, true);
+document.addEventListener('error', e => {
+  const i = e.target; if (i.tagName !== 'IMG') return; const art = i.closest('.art');
+  if (!art) i.closest('.pic')?.classList.add('gone'); else if (i.dataset.next) { art.classList.add('card'); i.src = i.dataset.next; delete i.dataset.next; } else art.remove();
+}, true);
 
 /* ---------- small helpers ---------- */
 let toastTimer;
@@ -95,6 +98,11 @@ function cardsScreen() {
 
 /* ---------- sets ---------- */
 const LINE_NAMES = { base: 'Base', special: 'Special', total: 'Total' };
+/* a set's own art; without it (or offline) the art of the set's most valuable card */
+function setPic(code, cards) {
+  const c = cards.filter(c => !c.noPic).sort((a, b) => !!a.land - !!b.land || (headline(b) || 0) - (headline(a) || 0))[0], card = c ? picUrl(c, 'normal') : '', art = setArt(code);
+  return art || card ? `<span class="art${art ? '' : ' card'}"><img loading="lazy" decoding="async" alt="" src="${esc(art || card)}"${art && card ? ` data-next="${esc(card)}"` : ''}></span>` : '';
+}
 function setsScreen() {
   const by = new Map(); for (const c of catalog.cards) { if (!by.has(c.set)) by.set(c.set, []); by.get(c.set).push(c); }
   const all = catalog.sets.filter(s => by.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)), today = new Date().toLocaleDateString('en-CA');
@@ -105,7 +113,7 @@ function setsScreen() {
       let lines = p.lines.filter(k => part[k].length); if (!lines.length) lines = ['total'];
       if (lines.length === 2 && lines[1] === 'total' && part[lines[0]].length === cards.length) lines.pop(); // one kind only: the total would repeat it
       const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-      return `<div class="row set-row"><a href="#cards" class="set-name" data-set="${esc(s.code)}"><h2>${esc(s.name)}</h2><span class="soft small">${esc(s.code)} · ${when}</span></a>${lines.map(k => {
+      return `<div class="row set-row"><a href="#cards" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small">${SET_INFO[s.code][1]}</span>` : ''}</a>${lines.map(k => {
         const got = part[k].filter(c => owned(c.id)).length, n = part[k].length;
         return `<a href="#cards" class="line" data-set="${esc(s.code)}" data-tier="${k}" aria-label="${LINE_NAMES[k]}: ${got} of ${n}"><span>${LINE_NAMES[k]}</span><span class="meter"><i style="width:${got / n * 100}%"></i></span><span class="num">${got} / ${n}</span></a>`;
       }).join('')}</div>`;

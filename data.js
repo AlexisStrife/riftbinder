@@ -150,6 +150,24 @@ function toggleFav(c) {
   return save().then(() => on);
 }
 // How the Sets screen looks. Hidden sets are remembered by name, so a new expansion always shows up.
+/* The Sets screen: Riot's own art for each set, linked from their site, and one line to tell it apart. A set that is not here shows a card. */
+const SET_INFO = {
+  OGN: ['6cf5ae382207a6569b542e215d49d0e4266fc617-1200x630.png', 'The first set. Starts the six domains and the first 12 Legends.'],
+  OGS: ['dee0abcb5fe6c41a37d6a88ab358dbb8f93a498a-1920x1080.jpg', 'The beginner box: four ready decks with Annie, Master Yi, Lux and Garen.'],
+  SFD: ['0c1193017065450e14c227e203a305fcacb9469a-1920x1080.jpg', 'Adds equipment: weapons and gear for your units.'],
+  UNL: ['21aaa516665b87e5242c1d1757fcd90521c872df-1920x1080.jpg', 'Units earn XP and level up. Adds Hunt and Ambush.'],
+  VEN: ['505bc8c359b0de330eebaeaf2877f2e6813c9d7e-1920x1080.jpg', 'Rivals: Zed and Shen, Vi and Jinx, Nasus and Renekton.'],
+  RAD: ['0d895d9d1ec8446fd14649933ff8d7efe1972cc4-1920x1080.jpg', 'Music and the stage, with Seraphine and Evelynn.'],
+  LGC: ['764e2893755989d8e984f1e330cfdf0f4c9e0b82-1920x1080.jpg', 'Built around your champion. Ashe, Garen, Lux and Tryndamere get decks.'],
+  SGN: ['37a4ca9e5e53017e6884fb9fd08e0ef20c85e852-1920x1080.jpg', 'Collector box with alternate art Lillia, Ivern and Ultrasoft Poro.'],
+  RFTB: ['ea03c3013a1406b753c0d644bfeb19ab40f59142-1920x1080.jpg', 'The 2025 Worlds bundle: panda Teemo and three battlefields.'],
+  KDA: ['f357e0b4a5545bf27e5303f049ce7a61293f3e7f-1920x1080.png', 'K/DA collector box: four Legends and a battlefield.'],
+  GRFT: ['8d56f36fd935c25db93a368c8c0314e99f5149e3-1920x1080.jpg', 'Holiday box. These are its six foil runes.'],
+  OPP: ['', 'Prizes from store events and tournaments.'],
+  PR: ['', 'One-off promos from launches and special products.'],
+  JDG: ['', 'Promos for event judges.']
+};
+const setArt = code => SET_INFO[code]?.[0] ? `https://cmsassets.rgpub.io/sanity/images/dsfx7636/news_live/${SET_INFO[code][0]}?w=800&fm=webp&q=75` : '';
 const SET_LINES = ['base', 'special', 'total'];
 const setPrefs = () => ({ hidden: mine.prefs?.hidden || [], lines: mine.prefs?.lines || SET_LINES });
 const saveSetPrefs = p => { mine.prefs = { hidden: [...p.hidden], lines: SET_LINES.filter(k => p.lines.includes(k)), m: stamp(mine.prefs?.m) }; return save(); };

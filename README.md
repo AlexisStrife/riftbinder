@@ -46,4 +46,4 @@ Everything is saved on the device first, so the app works offline. When signed i
 
 To run it on a computer: `npx serve` in this folder, then open the localhost address.
 
-Card data, prices and images: https://rifthunt.com/api. Unofficial fan project, not endorsed by Riot Games.
+Card data, prices and images: https://rifthunt.com/api. Set art is loaded from Riot's site. Unofficial fan project, not endorsed by Riot Games.
