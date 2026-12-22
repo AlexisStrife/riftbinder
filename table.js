@@ -56,8 +56,7 @@ function tableScreen() {
   }
   async function add(found) {
     const seen = new Set(), alts = found.all.filter(x => !seen.has(x.card.id) && seen.add(x.card.id)).map(x => x.card), top = alts[0];
-    const rival = found.all.find(x => x.card.oracle !== top.oracle), gap = found.score - (rival ? rival.score : 0);
-    const it = { n: tray.next++, id: top.id, finish: top.finishes[0], sure: found.score > .9 || (found.score > .78 && gap > .05), alts: alts.slice(0, 6).map(c => c.id), crop: await crop(found.quad) };
+        const it = { n: tray.next++, id: top.id, finish: top.finishes[0], sure: found.score > .92 || (found.score > .78 && found.gap > .1), alts: alts.slice(0, 6).map(c => c.id), crop: await crop(found.quad) };
     tray.items.push(it); marks.push({ n: it.n, quad: found.quad }); return it;
   }
   function outline() {

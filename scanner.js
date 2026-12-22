@@ -227,7 +227,7 @@
       const out = [];
       for (const turn of turns) {
         const side = turn % 180 !== 0, bw = side ? hh : hh * ASPECT, bh = side ? hh * ASPECT : hh, st = step * hh * ASPECT;
-        const x0 = box ? Math.max(bw * .3, box.x - hh * (box.r || .5)) : bw * .46, x1 = box ? Math.min(w - bw * .3, box.x + hh * (box.r || .5)) : w - bw * .46, y0 = box ? Math.max(bh * .3, box.y - hh * (box.r || .5)) : bh * .46, y1 = box ? Math.min(h - bh * .3, box.y + hh * (box.r || .5)) : h - bh * .46;
+        const x0 = box ? Math.max(bw * .3, box.x - hh * .5) : bw * .46, x1 = box ? Math.min(w - bw * .3, box.x + hh * .5) : w - bw * .46, y0 = box ? Math.max(bh * .3, box.y - hh * .5) : bh * .46, y1 = box ? Math.min(h - bh * .3, box.y + hh * .5) : h - bh * .46;
         for (let y = y0; y <= y1; y += st) for (let x = x0; x <= x1; x += st) for (const t of tilts) {
           const q = quad(x, y, hh * ASPECT, hh, turn + t); if (free && !free(q)) continue;
           const r = look(q); if (r) out.push({ quad: q, top: r, s: r[0][1] });
@@ -252,7 +252,12 @@
       let fit = climb(I, index, g, i0, v0.quad); if (fit.score < .42) return { quad: fit.quad, score: fit.score, all: [fit] };
       let all = everyone(fit.quad);
       if (all[0].i !== i0) { const other = climb(I, index, g, all[0].i, fit.quad); if (other.score > fit.score) { fit = other; all = everyone(fit.quad); } }
-      return { quad: fit.quad, score: Math.max(fit.score, all[0].score), all };
+      if (all[0].score < .95) { // frames look alike upside down, so try it the other way up as well
+        const over = fit.quad.slice(4).concat(fit.quad.slice(0, 4)), flip = everyone(over);
+        if (flip[0].score > all[0].score) { const f2 = climb(I, index, g, flip[0].i, over), a2 = everyone(f2.quad); if (a2[0].score > all[0].score) { fit = f2; all = a2; } }
+      }
+      const other = all.find(x => !index.kin || index.kin[x.i] !== index.kin[all[0].i]);
+      return { quad: fit.quad, score: all[0].score, gap: all[0].score - (other ? other.score : 0), all };
     });
     const everyone = q => {
       normalise(sample(I, q, GW, GH, g), GW, GH); const fine = index.fine, best = [];
@@ -265,6 +270,7 @@
       }
       return best;
     };
+    const clear = d => d.score > .92 || d.gap > .035; // a real card stands out from the runner-up
     const shaped = d => { const r = wide(d.quad) / tall(d.quad); return r > .52 && r < .95; };
     const take = (found, D, min) => { for (const d of D.sort((a, b) => b.score - a.score)) if (d.score >= min && shaped(d) && found.every(x => apart(d.quad, x.quad, 0.62))) found.push(d); };
 
@@ -278,29 +284,18 @@
       const base = (good.length ? good : D.slice(0, 1)).map(d => tall(d.quad)).sort((a, b) => a - b);
       if (!base.length) return { cards: [], height: 0, looks };
       size = base[base.length >> 1];
-      take(found, D.filter(d => Math.abs(tall(d.quad) / size - 1) < .3), SURE);
+      take(found, D.filter(d => clear(d) && Math.abs(tall(d.quad) / size - 1) < .3), SURE);
     }
     const fits = d => Math.abs(tall(d.quad) / size - 1) < .3, min = opt.at ? .45 : .7;
     const rounds = opt.at ? [[[0, 90, 180, 270], [-7, 0, 7], .12, [.92, 1.04]]] : [[[0], [-7, 0, 7], .14, [.94, 1.05]], [[90, 270, 180], [-4, 4], .15, [1]], [[0], [-14, 14], .16, [1]]];
     for (const [turns, tilts, st, scales] of rounds) {
       let W = []; for (const k of scales) W = W.concat(sweep(size * k, turns, tilts, st, near(found), opt.at));
-      const D = settle(peaks(W, opt.at ? 5 : 60, opt.at ? .35 : .42)).filter(fits); take(found, D, SURE); maybe.push(...D);
+      const D = settle(peaks(W, opt.at ? 5 : 60, opt.at ? .35 : .42)).filter(fits); take(found, D.filter(clear), SURE); maybe.push(...D);
     }
-    if (!opt.at) for (const d of maybe) { const o = d.all.find(x => !index.kin || index.kin[x.i] !== index.kin[d.all[0].i]); d.gap = d.all[0].score - (o ? o.score : 0); }
-    take(found, opt.at ? maybe : maybe.filter(d => d.score > .78 || d.gap > .03), min);
-    if (!opt.at && found.length > 2) { // cards usually lie in rows: look again, harder, at the empty spots of the layout
-      const C = found.map(d => mid(d.quad)), pitch = [0, 1].map(ax => { const L = []; for (const a of C) { let m = 1e9; for (const b of C) { const u = Math.abs(b[ax] - a[ax]), v = Math.abs(b[1 - ax] - a[1 - ax]); if (v < size * .3 && u > size * .5 && u < m) m = u; } if (m < size * 1.9) L.push(m); } L.sort((a, b) => a - b); return L[L.length >> 1]; });
-      const spots = [];
-      for (const c of C) for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const P = pitch[x ? 0 : 1]; if (!P) continue; const p = [c[0] + x * P, c[1] + y * P]; if (p[0] < size * .3 || p[1] < size * .42 || p[0] > w - size * .3 || p[1] > h - size * .42) continue; if ([...C, ...spots].every(o => Math.hypot(o[0] - p[0], o[1] - p[1]) > size * .45)) spots.push(p); }
-      for (const [x, y] of spots) {
-        let W = []; for (const k of [.95, 1.04]) W = W.concat(sweep(size * k, [0, 180, 90, 270], [-5, 0, 5], .11, null, { x, y, r: .2 }));
-        const D = settle(peaks(W, 8, .3)).filter(fits); for (const d of D) { const o = d.all.find(q => !index.kin || index.kin[q.i] !== index.kin[d.all[0].i]); d.gap = d.all[0].score - (o ? o.score : 0); d.spot = true; }
-        take(found, D.filter(d => d.gap > .04), .56);
-      }
-    }
+    take(found, opt.at ? maybe : maybe.filter(clear), min);
     let cards = found.filter(d => !d.old);
     if (opt.at) cards = cards.sort((a, b) => Math.hypot(mid(a.quad)[0] - opt.at.x, mid(a.quad)[1] - opt.at.y) - Math.hypot(mid(b.quad)[0] - opt.at.x, mid(b.quad)[1] - opt.at.y)).slice(0, 1);
-    return { cards: cards.map(d => ({ quad: d.quad, score: d.score, gap: d.gap, spot: d.spot, all: d.all.map(c => ({ i: c.i, score: c.score })) })), height: size, looks };
+    return { cards: cards.map(d => ({ quad: d.quad, score: d.score, gap: d.gap, all: d.all.map(c => ({ i: c.i, score: c.score })) })), height: size, looks };
   }
 
   root.Scanner = { DIM, ASPECT, fingerprint, buildIndex, match, table };
