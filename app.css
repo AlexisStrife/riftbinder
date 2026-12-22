@@ -104,3 +104,8 @@ fieldset{border:0;padding:0;margin:0}#filters legend{font:700 17px Saira,sans-se
 .line{grid-template-columns:auto 1fr;gap:3px 6px;font-size:14px;align-content:center}.line .meter{grid-area:2/1/3/3;height:5px}}
 @container (max-width:150px){
 .set-name>:not(.art),.line{margin-inline:7px}.set-name h2{font-size:14px}.when{display:none}.line{font-size:12px;gap:2px 4px}.line .num{word-spacing:-.15em}}
+.find{display:flex;gap:8px}.find input{flex:1}.back{padding-inline:8px 14px;gap:2px;flex:none}
+.back svg,.flip svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2.500;stroke-linecap:round;stroke-linejoin:round}
+/* previous and next card: beside the picture on a phone, beside the window on a PC */
+.sheet{position:relative}.flip{position:absolute;z-index:2;top:calc(min(43vw,195px) - 10px);width:48px;height:52px;padding:0;border:1px solid var(--line)}.flip.prev{left:10px}.flip.next{right:10px}.flip:disabled{opacity:.3}
+@media(min-width:700px){.flip{position:fixed;top:calc(50% - 28px);width:52px;height:56px}.flip.prev{left:max(8px,calc(50% - 514px))}.flip.next{right:max(8px,calc(50% - 514px))}}

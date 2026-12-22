@@ -71,7 +71,7 @@ const EXPORTS = {
 const exportList = (l, kind) => EXPORTS[kind].rows(catalog.cards.filter(c => count(l.cards[c.id])).map(c => [c, l.cards[c.id]])).map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
 function importScreen() {
-  view.innerHTML = `<div class="head"><h1>Import cards</h1><a class="btn" href="#lists">Cancel</a></div>
+  view.innerHTML = `<div class="head"><h1>Import cards</h1><button data-back="#lists">Cancel</button></div>
   <div style="max-width:640px;display:grid;gap:14px"><p class="soft">Open an export from another app, such as Riftscan. It becomes a new collection, and nothing is saved until you confirm. Riftbound.gg, Riftmana, Piltover Archive and CardNexus files all work.</p>
   <div><button id="pick" class="main">Choose file</button><input type="file" id="imf" accept=".csv,.txt,text/csv,text/plain" hidden></div><p id="imerr" role="alert" style="color:var(--bad)" hidden></p><div id="imout"></div></div>`;
   $('#pick').onclick = () => $('#imf').click();

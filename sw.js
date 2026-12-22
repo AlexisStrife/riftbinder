@@ -1,5 +1,5 @@
 /* Keeps the app and the card images available offline. */
-const APP = 'app-v11', PICS = 'pics-v1';
+const APP = 'app-v12', PICS = 'pics-v1';
 const SHELL = ['./', 'index.html', 'app.css', 'config.js', 'data.js', 'sync.js', 'import.js', 'filters.js', 'table.js', 'app.js', 'scanner.js', 'manifest.webmanifest', 'icons/icon-192.png', 'fonts/saira-semi-condensed-latin-500-normal.woff2', 'fonts/saira-semi-condensed-latin-700-normal.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== APP && x !== PICS).map(x => caches.delete(x)))).then(() => self.clients.claim())));
