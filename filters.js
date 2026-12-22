@@ -3,7 +3,7 @@
 const newFilter = (sort = 'set') => ({ q: '', sort, on: {}, min: '', max: '' });
 const TYPE_NAMES = { Unit: 'Units', Spell: 'Spells', Gear: 'Gear', Legend: 'Legends', Battlefield: 'Battlefields', Rune: 'Runes' };
 const RARITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Showcase', 'Promo'];
-const VERSIONS = { standard: 'Standard', alternate: 'Alternate art', overnumbered: 'Overnumbered', signature: 'Signature', showcase: 'Showcase', promo: 'Promo' };
+const VERSIONS = { standard: 'Base', alternate: 'Alternate art', overnumbered: 'Overnumbered', signature: 'Signature', showcase: 'Showcase', promo: 'Promo or metal' };
 const step = (v, top) => v == null ? 'none' : v >= top ? top + '+' : String(v);
 const byNumber = (a, b) => (a === 'none' ? 99 : parseInt(a, 10)) - (b === 'none' ? 99 : parseInt(b, 10));
 const inOrder = list => (a, b) => (list.indexOf(a) + 1 || 99) - (list.indexOf(b) + 1 || 99) || a.localeCompare(b);
@@ -11,15 +11,16 @@ const real = l => l && l.kind !== 'fav' ? l : null; // Favorites holds no copies
 const copies = (c, list) => real(list) ? count(list.cards[c.id]) : owned(c.id);
 const GROUPS = [
   { k: 'set', name: 'Set', val: c => [c.set], label: v => catalog.sets.find(s => s.code === v)?.name || v, sort: (a, b) => { const d = x => catalog.sets.find(s => s.code === x)?.date || ''; return d(b).localeCompare(d(a)); } },
+  { k: 'tier', name: 'Version', val: c => [isBase(c) ? 'base' : 'special'], label: v => v === 'base' ? 'Base cards' : 'Special versions', sort: inOrder(['base', 'special']), note: 'Special: alternate art, overnumbered, signed, showcase, metal and promos.' },
   { k: 'type', name: 'Type', val: c => [c.type], label: v => TYPE_NAMES[v] || v, sort: inOrder(Object.keys(TYPE_NAMES)) },
   { k: 'dom', name: 'Domain', val: c => c.domains, label: v => v, sort: (a, b) => inOrder(DOMAINS)(a, b), dot: true },
   { k: 'energy', name: 'Energy cost', val: c => [step(c.energy, 8)], label: v => v === 'none' ? 'No cost' : v, sort: byNumber },
-  { k: 'copies', name: 'Copies', val: (c, l) => { const n = copies(c, l), a = n ? [n > 3 ? '4+' : String(n)] : []; return real(l) ? a : [n ? 'owned' : 'missing', ...a]; }, label: v => ({ owned: 'Owned', missing: 'Missing', 1: '1 copy', 2: '2 copies', 3: '3 copies', '4+': '4 or more' })[v], sort: inOrder(['owned', 'missing', '1', '2', '3', '4+']) },
+  { k: 'copies', name: 'Copies', val: (c, l) => { const n = copies(c, l), a = n ? [n > 3 ? '4+' : String(n)] : []; return real(l) ? a : n ? ['owned', ...a] : ownsAnyVersion(c) ? ['missing'] : ['missing', 'never']; }, label: v => ({ owned: 'Owned', missing: 'Missing', never: 'Missing in every version', 1: '1 copy', 2: '2 copies', 3: '3 copies', '4+': '4 or more' })[v], note: 'Missing in every version: you have no version of that card at all.', noteIf: 'never', sort: inOrder(['owned', 'missing', 'never', '1', '2', '3', '4+']) },
   { k: 'fav', name: 'Favorites', val: c => [isFav(c.id) ? 'yes' : 'no'], label: v => v === 'yes' ? 'Favorites' : 'Not favorites', sort: inOrder(['yes', 'no']) },
   { k: 'finish', name: 'Finish', val: (c, l) => real(l) ? ['normal', 'foil'].filter(f => l.cards[c.id]?.[f]) : c.finishes, label: v => v === 'foil' ? 'Foil' : 'Normal', sort: inOrder(['normal', 'foil']) },
   { k: 'rarity', name: 'Rarity', val: c => [c.rarity], label: v => v, sort: inOrder(RARITIES) },
   { k: 'kind', name: 'Special kind', val: c => c.sup ? [c.sup] : [], label: v => v, sort: inOrder(['Champion', 'Signature', 'Basic', 'Token']), more: true },
-  { k: 'version', name: 'Version', val: c => [c.variant || (c.rarity === 'Promo' ? 'promo' : 'standard')], label: v => VERSIONS[v] || v, sort: inOrder(Object.keys(VERSIONS)), more: true },
+  { k: 'version', name: 'Exact version', val: c => [c.variant || (isBase(c) ? 'standard' : 'promo')], label: v => VERSIONS[v] || v, sort: inOrder(Object.keys(VERSIONS)), more: true },
   { k: 'might', name: 'Might', val: c => [step(c.might, 8)], label: v => v === 'none' ? 'No might' : v, sort: byNumber, more: true },
   { k: 'power', name: 'Power cost', val: c => [step(c.power, 4)], label: v => v === 'none' ? 'No power' : v, sort: byNumber, more: true }
 ];
@@ -63,7 +64,7 @@ function filterChips(el, f, changed) {
 function openFilters(base, f, list, changed) {
   const d = $('#filters');
   const groups = GROUPS.map(g => ({ g, vals: [...new Set([...base.flatMap(c => g.val(c, list)), ...(f.on[g.k] || [])])].sort(g.sort) })).filter(x => x.vals.length > 1 || f.on[x.g.k]?.length);
-  const part = ({ g, vals }) => `<fieldset><legend>${g.name}</legend><div class="opts">${vals.map(v => `<button type="button" class="chip" data-k="${g.k}" data-v="${esc(v)}">${g.dot ? dot(v) : ''}${esc(g.label(v))} <span class="soft num"></span></button>`).join('')}</div></fieldset>`;
+  const part = ({ g, vals }) => `<fieldset><legend>${g.name}</legend><div class="opts">${vals.map(v => `<button type="button" class="chip" data-k="${g.k}" data-v="${esc(v)}">${g.dot ? dot(v) : ''}${esc(g.label(v))} <span class="soft num"></span></button>`).join('')}</div>${g.note && (!g.noteIf || vals.includes(g.noteIf)) ? `<p class="soft small" style="margin-top:8px">${g.note}</p>` : ''}</fieldset>`;
   const extra = groups.filter(x => x.g.more);
   d.innerHTML = `<div class="fhead"><h2>Filters</h2><button type="button" class="bare" id="f-clear">Clear all</button></div>
     <div class="fbody">${groups.filter(x => !x.g.more).map(part).join('')}
