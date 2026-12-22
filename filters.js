@@ -7,14 +7,16 @@ const VERSIONS = { standard: 'Standard', alternate: 'Alternate art', overnumbere
 const step = (v, top) => v == null ? 'none' : v >= top ? top + '+' : String(v);
 const byNumber = (a, b) => (a === 'none' ? 99 : parseInt(a, 10)) - (b === 'none' ? 99 : parseInt(b, 10));
 const inOrder = list => (a, b) => (list.indexOf(a) + 1 || 99) - (list.indexOf(b) + 1 || 99) || a.localeCompare(b);
-const copies = (c, list) => list ? count(list.cards[c.id]) : owned(c.id);
+const real = l => l && l.kind !== 'fav' ? l : null; // Favorites holds no copies, so it filters by what is owned
+const copies = (c, list) => real(list) ? count(list.cards[c.id]) : owned(c.id);
 const GROUPS = [
   { k: 'set', name: 'Set', val: c => [c.set], label: v => catalog.sets.find(s => s.code === v)?.name || v, sort: (a, b) => { const d = x => catalog.sets.find(s => s.code === x)?.date || ''; return d(b).localeCompare(d(a)); } },
   { k: 'type', name: 'Type', val: c => [c.type], label: v => TYPE_NAMES[v] || v, sort: inOrder(Object.keys(TYPE_NAMES)) },
   { k: 'dom', name: 'Domain', val: c => c.domains, label: v => v, sort: (a, b) => inOrder(DOMAINS)(a, b), dot: true },
   { k: 'energy', name: 'Energy cost', val: c => [step(c.energy, 8)], label: v => v === 'none' ? 'No cost' : v, sort: byNumber },
-  { k: 'copies', name: 'Copies', val: (c, l) => { const n = copies(c, l), a = n ? [n > 3 ? '4+' : String(n)] : []; return l ? a : [n ? 'owned' : 'missing', ...a]; }, label: v => ({ owned: 'Owned', missing: 'Missing', 1: '1 copy', 2: '2 copies', 3: '3 copies', '4+': '4 or more' })[v], sort: inOrder(['owned', 'missing', '1', '2', '3', '4+']) },
-  { k: 'finish', name: 'Finish', val: (c, l) => l ? ['normal', 'foil'].filter(f => l.cards[c.id]?.[f]) : c.finishes, label: v => v === 'foil' ? 'Foil' : 'Normal', sort: inOrder(['normal', 'foil']) },
+  { k: 'copies', name: 'Copies', val: (c, l) => { const n = copies(c, l), a = n ? [n > 3 ? '4+' : String(n)] : []; return real(l) ? a : [n ? 'owned' : 'missing', ...a]; }, label: v => ({ owned: 'Owned', missing: 'Missing', 1: '1 copy', 2: '2 copies', 3: '3 copies', '4+': '4 or more' })[v], sort: inOrder(['owned', 'missing', '1', '2', '3', '4+']) },
+  { k: 'fav', name: 'Favorites', val: c => [isFav(c.id) ? 'yes' : 'no'], label: v => v === 'yes' ? 'Favorites' : 'Not favorites', sort: inOrder(['yes', 'no']) },
+  { k: 'finish', name: 'Finish', val: (c, l) => real(l) ? ['normal', 'foil'].filter(f => l.cards[c.id]?.[f]) : c.finishes, label: v => v === 'foil' ? 'Foil' : 'Normal', sort: inOrder(['normal', 'foil']) },
   { k: 'rarity', name: 'Rarity', val: c => [c.rarity], label: v => v, sort: inOrder(RARITIES) },
   { k: 'kind', name: 'Special kind', val: c => c.sup ? [c.sup] : [], label: v => v, sort: inOrder(['Champion', 'Signature', 'Basic', 'Token']), more: true },
   { k: 'version', name: 'Version', val: c => [c.variant || (c.rarity === 'Promo' ? 'promo' : 'standard')], label: v => VERSIONS[v] || v, sort: inOrder(Object.keys(VERSIONS)), more: true },

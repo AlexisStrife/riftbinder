@@ -38,10 +38,17 @@ async function giveFile(name, text, type) {
 }
 const pic = (c, size = 'small') => c.noPic ? `<span class="pic gone"><span class="alt">${esc(c.name)}<br>No picture yet</span></span>` : `<span class="pic${c.land ? ' land' : ''}"><img crossorigin="anonymous" loading="lazy" decoding="async" alt="" src="${esc(picUrl(c, size))}"><span class="alt">${esc(c.name)}</span></span>`;
 function tile(c, o = {}) {
-  const n = o.list ? count(o.list.cards[c.id]) : owned(c.id);
-  return `<button class="tile${o.dim && !n ? ' dim' : ''}${o.on ? ' on' : ''}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.set)} ${esc(c.no)}${n ? ', ' + n + ' copies' : ''}">${n ? `<span class="qty num">${n}</span>` : ''}${pic(c)}
+  const n = copies(c, o.list), heart = isFav(c.id);
+  return `<button class="tile${o.dim && !n ? ' dim' : ''}${o.on ? ' on' : ''}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.set)} ${esc(c.no)}${n ? ', ' + n + ' copies' : ''}${heart ? ', favorite' : ''}">${n ? `<span class="qty num">${n}</span>` : ''}${heart ? `<span class="heart">${HEART}</span>` : ''}${pic(c)}
     <span class="nm">${esc(c.name)}</span><span class="ft"><span>${esc(c.set)} ${esc(c.no)}</span><b class="num">${headline(c) == null ? '–' : money(headline(c))}</b></span></button>`;
 }
+const HEART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.500S3.500 15.500 3.500 9.300A4.700 4.700 0 0 1 12 6.600a4.700 4.700 0 0 1 8.500 2.700c0 6.200-8.500 11.200-8.500 11.200z"/></svg>';
+const favButton = c => `<button class="fav" data-fav="${esc(c.id)}" aria-pressed="${isFav(c.id)}" aria-label="Favorite ${esc(c.name)}">${HEART}</button>`;
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-fav]'), c = b && catalog.byId.get(b.dataset.fav); if (!c) return;
+  const done = toggleFav(c), on = isFav(c.id); $$('[data-fav]').forEach(x => { if (x.dataset.fav === c.id) x.setAttribute('aria-pressed', on); });
+  markStale(); toast(on ? 'Added to Favorites' : 'Removed from Favorites'); await guard(done);
+});
 // Draws a long list 60 tiles at a time as it is scrolled.
 function pour(el, cards, opt) {
   let at = 0; const end = document.createElement('div'); end.style.height = '1px';
@@ -63,7 +70,7 @@ function browse(f, list, cards, empty) {
   const draw = () => {
     stop(); const r = applyFilter(cards(), f, list), n = filterCount(f);
     $('#filt span').textContent = n ? `Filters (${n})` : 'Filters'; $('#filt').classList.toggle('main', !!n); filterChips($('#on'), f, draw);
-    if (list) { let q = 0, v = 0; for (const c of r) for (const x of ['normal', 'foil']) if (!f.on.finish?.length || f.on.finish.includes(x)) { const k = list.cards[c.id]?.[x] || 0; q += k; v += k * (priceOf(c, x) || 0); } $('#n').textContent = n || f.q ? `Showing ${q.toLocaleString('en')} ${q === 1 ? 'card' : 'cards'}, ${r.length} different, ${money(v)}` : ''; }
+    if (list) { let q = 0, v = 0; if (list.kind === 'fav') { q = r.length; v = r.reduce((a, c) => a + (headline(c) || 0), 0); } else for (const c of r) for (const x of ['normal', 'foil']) if (!f.on.finish?.length || f.on.finish.includes(x)) { const k = list.cards[c.id]?.[x] || 0; q += k; v += k * (priceOf(c, x) || 0); } $('#n').textContent = n || f.q ? `Showing ${q.toLocaleString('en')} ${q === 1 ? 'card' : 'cards'}, ${r.length} different, ${money(v)}` : ''; }
     else $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
     stop = pour(grid, r, { list });
     if (!r.length) {
@@ -109,16 +116,16 @@ function listsScreen() {
   const kinds = catalog.cards.filter(c => owned(c.id)).length;
   view.innerHTML = `<div class="head"><h1>My collections</h1><span class="links" style="flex-wrap:nowrap"><a class="btn" href="#import">Import</a><button id="new" class="main">New</button></span></div>
   <div class="total"><div><span class="num">${money(sum('v'))}</span><small class="soft">market value</small></div><div><span class="num">${sum('n')}</span><small class="soft">cards owned</small></div><div><span class="num">${kinds}</span><small class="soft">different cards</small></div></div>
-  <div class="rows">${mine.lists.map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : ''}</span></a>`; }).join('')}</div>`;
+  <div class="rows">${mine.lists.slice().sort((a, b) => (a.kind === 'fav') - (b.kind === 'fav')).map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${l.kind === 'fav' ? `<span class="heart in">${HEART}</span> ` : ''}${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : l.kind === 'fav' ? ' · not counted as owned' : ''}</span></a>`; }).join('')}</div>${favs() ? '' : '<p class="soft small" style="margin-top:14px">Open any card and tap the heart to start your Favorites.</p>'}`;
   $('#new').onclick = async () => { const l = await newList(); if (l) location.hash = 'list-' + l.id; };
 }
 function listScreen(id) {
   const l = listOf(id); if (!l) { location.hash = 'lists'; return; }
-  const f = listFilters[id] ||= newFilter('new'), w = worth(l), others = mine.lists.filter(x => x !== l && x.kind === l.kind);
+  const fav = l.kind === 'fav', f = listFilters[id] ||= newFilter('new'), w = worth(l), others = fav ? [] : mine.lists.filter(x => x !== l && x.kind === l.kind);
   view.innerHTML = `<div class="head"><h1>${esc(l.name)}</h1><a class="btn" href="#lists">All</a></div>
-  <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div></div>
+  <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${fav ? 'price of one each' : l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div>${fav ? `<div><span class="num">${Object.keys(l.cards).filter(i => count(l.cards[i]) && owned(i)).length}</span><small class="soft">you own</small></div>` : ''}</div>
   <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off" enterkeyhint="search" value="${esc(f.q)}">
-  <div class="chips">${filterButton}${sortBox(f, ['new', 'set', 'name', 'cost', 'high', 'low'])}${others.length && w.n ? '<button id="mix">Merge into…</button>' : ''}<button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div><div class="chips" id="on"></div></div><p class="soft num" id="n" role="status"></p>
+  <div class="chips">${filterButton}${sortBox(f, ['new', 'set', 'name', 'cost', 'high', 'low'])}${others.length && w.n ? '<button id="mix">Merge into…</button>' : ''}${fav ? '' : '<button id="ren">Rename</button>'}<button id="out">Export</button>${!fav && normalLists().length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div><div class="chips" id="on"></div></div><p class="soft num" id="n" role="status"></p>
   <div class="grid" id="grid"></div>`;
   if ($('#mix')) $('#mix').onclick = async () => {
     const r = await ask({ title: `Merge ${l.name}`, body: `Its ${w.n.toLocaleString('en')} ${w.n === 1 ? 'card is' : 'cards are'} added to what the other collection already has. ${l.name} is then removed, so nothing is counted twice.`, choices: { label: 'Add them to', of: others.map(x => [x.id, x.name]) }, ok: 'Merge' });
@@ -127,12 +134,12 @@ function listScreen(id) {
     toast(`Merged into ${to.name}`, 'Undo', async () => { const back = await done.undo().catch(e => toast('Could not undo: ' + e.message)); if (back) location.hash = 'list-' + back.id; });
   };
   $('#out').onclick = async () => { const r = await ask({ title: 'Export ' + l.name, choices: { label: 'Format', of: Object.entries(EXPORTS).map(([k, x]) => [k, x.name]) }, ok: 'Export' }); if (r) giveFile(`${EXPORTS[r.pick].file}-${new Date().toLocaleDateString('en-CA')}.csv`, exportList(l, r.pick), 'text/csv'); };
-  $('#ren').onclick = async () => { const r = await ask({ title: 'Rename collection', field: { label: 'Name', value: l.name } }); if (r?.text) { l.name = r.text; l.m = stamp(l.m); await guard(save()); listScreen(id); } };
+  if ($('#ren')) $('#ren').onclick = async () => { const r = await ask({ title: 'Rename collection', field: { label: 'Name', value: l.name } }); if (r?.text) { l.name = r.text; l.m = stamp(l.m); await guard(save()); listScreen(id); } };
   if ($('#del')) $('#del').onclick = async () => {
     if (!await ask({ title: `Delete ${l.name}?`, body: `This removes the collection and the ${w.n} cards recorded in it. It cannot be undone.`, ok: 'Delete', danger: true })) return;
-    mine.dead[id] = stamp(l.m); mine.lists = mine.lists.filter(x => x.id !== id); if (mine.last === id) mine.last = mine.lists[0].id; await guard(save()); location.hash = 'lists';
+    mine.dead[id] = stamp(l.m); mine.lists = mine.lists.filter(x => x.id !== id); if (mine.last === id) mine.last = normalLists()[0].id; await guard(save()); location.hash = 'lists';
   };
-  browse(f, l, () => catalog.cards.filter(c => count(l.cards[c.id])), '<p>This collection is empty. Scan a card, or find one by name.</p><a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>');
+  browse(f, l, () => catalog.cards.filter(c => count(l.cards[c.id])), fav ? '<p>No favorites yet. Open any card and tap the heart.</p><a class="btn main" href="#cards">Search cards</a>' : '<p>This collection is empty. Scan a card, or find one by name.</p><a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>');
 }
 
 /* ---------- card sheet ---------- */
@@ -144,7 +151,7 @@ const symbols = t => esc(t).replace(/:rb_(energy|rune)_(\w+?):|:rb_(might|exhaus
 }).replace(/\[([^\]\n]{1,40})\]/g, '<b>$1</b>');
 function ownBox(c) {
   const l = target(), q = l.cards[c.id] || {}, F = [...new Set([...c.finishes, ...['normal', 'foil'].filter(f => q[f])])];
-  return `<label class="soft small" for="into">Add to</label><select id="into">${mine.lists.map(x => `<option value="${esc(x.id)}"${x === l ? ' selected' : ''}>${esc(x.name)}${x.kind === 'want' ? ' (wishlist)' : ''}</option>`).join('')}<option value="+new">New collection…</option></select>
+  return `<label class="soft small" for="into">Add to</label><select id="into">${normalLists().map(x => `<option value="${esc(x.id)}"${x === l ? ' selected' : ''}>${esc(x.name)}${x.kind === 'want' ? ' (wishlist)' : ''}</option>`).join('')}<option value="+new">New collection…</option></select>
   ${F.map(f => `<div class="step"><span>${f === 'foil' ? 'Foil' : 'Normal'} <span class="soft num">${priceOf(c, f) == null ? '' : money(priceOf(c, f))}</span></span><div><button data-step="-1" data-fin="${f}" aria-label="Remove one ${f}"${q[f] ? '' : ' disabled'}>−</button><span class="num">${q[f] || 0}</span><button data-step="1" data-fin="${f}" aria-label="Add one ${f}">+</button></div></div>`).join('')}
   <span class="soft small"><span class="tot">${owned(c.id)}</span> owned across all collections</span>`;
 }
@@ -172,7 +179,7 @@ function openCard(id) {
   const cell = v => v == null ? '–' : money(v);
   sheet.innerHTML = `<div class="sheet"><button class="x" aria-label="Close">✕</button>
   <div class="duo">${pic(c, 'normal')}<div class="info">
-    <div><h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div>
+    <div class="titled">${favButton(c)}<h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div>
     <div class="facts">${c.domains.map(d => `<span>${dot(d)}${esc(d)}</span>`).join('')}<span>${esc([c.sup, c.type].filter(Boolean).join(' '))}</span><span>${esc(c.rarity)}</span>${[['energy', 'Energy'], ['power', 'Power'], ['might', 'Might']].filter(([k]) => c[k] != null).map(([k, n]) => `<span><span class="soft">${n}</span> <b class="num">${esc(c[k])}</b></span>`).join('')}</div>
     <div class="own" id="own"></div>
     <div><table><thead><tr><th>${eur ? 'Cardmarket' : 'TCGplayer'}</th><th>${eur ? 'Trend' : 'Market'}</th><th>Lowest</th></tr></thead><tbody>${c.finishes.map(f => `<tr><td>${f === 'foil' ? 'Foil' : 'Normal'}</td><td class="num">${cell(c.p[f][mine.currency])}</td><td class="num">${cell(c.p[f][mine.currency + 'Low'])}</td></tr>`).join('')}</tbody></table></div>
@@ -297,7 +304,7 @@ function scanScreen() {
     const pick = c => {
       const el = $('#res'); el.innerHTML = `<div class="own" style="margin-top:18px"><h2>${sure || c !== top.card ? 'Found it' : 'Best guess'}</h2>
         ${sure || c !== top.card ? '' : '<p class="soft">This one is not certain. Compare it with your card, or pick another below.</p>'}
-        <div class="found"><button class="tile" data-card="${esc(c.id)}" aria-label="Open ${esc(c.name)}">${pic(c)}</button><div class="info"><div><h2>${esc(c.name)}</h2><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}</p><p class="soft">${esc(c.rarity)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div><button data-card="${esc(c.id)}">All details</button></div></div>
+        <div class="found"><button class="tile" data-card="${esc(c.id)}" aria-label="Open ${esc(c.name)}">${pic(c)}</button><div class="info"><div class="titled">${favButton(c)}<h2>${esc(c.name)}</h2><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}</p><p class="soft">${esc(c.rarity)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div><button data-card="${esc(c.id)}">All details</button></div></div>
         <div id="scan-own" style="display:grid;gap:10px"></div></div>
         ${kin.length || c !== top.card ? `<h3 style="margin-top:18px">Same card, other printings</h3><p class="soft small">Match the number printed at the bottom of your card.</p><div class="strip">${[top.card, ...kin].filter(x => x.oracle === top.card.oracle && x !== c).map(x => alt(x)).join('')}</div>` : ''}
         ${rest.length ? `<h3 style="margin-top:14px">Not this card?</h3><div class="strip">${rest.slice(0, 8).filter(x => x !== c).map(alt).join('')}</div>` : ''}`;

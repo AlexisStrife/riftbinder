@@ -127,13 +127,21 @@ const unpack = t => { const d = JSON.parse(t); for (const l of d.lists) for (con
 function tidy() { // older data had no change times; and there is always at least one list
   mine.v = 2; mine.dead ||= {};
   for (const l of mine.lists) { l.m ||= l.id === 'main' && l.name === 'My collection' ? 0 : 1; for (const q of Object.values(l.cards)) q.m ||= q.at || 1; }
-  if (!mine.lists.length) mine.lists.push({ id: 'l' + Date.now().toString(36), name: 'My collection', kind: 'own', m: Date.now(), cards: {} });
+  if (!normalLists().length) mine.lists.unshift({ id: 'l' + Date.now().toString(36), name: 'My collection', kind: 'own', m: Date.now(), cards: {} });
 }
 let saving = Promise.resolve();
 const keep = () => { tidy(); return (saving = saving.catch(() => {}).then(async () => { let other; await store.update('mine', old => { other = old; const v = JSON.parse(JSON.stringify(mine)); if (old && old.uid === v.uid) mergeInto(v, old); return v; }); if (other && other.uid === mine.uid) mergeInto(mine, other); })); };
 const save = () => { const p = keep(); cloud.changed(); return p; };
 const listOf = id => mine.lists.find(l => l.id === id);
-const target = () => listOf(mine.last) || mine.lists[0];
+// Favorites is one fixed list, made the first time a card is marked. It holds cards, not copies.
+const favs = () => listOf('fav'), isFav = id => count(favs()?.cards[id]) > 0, normalLists = () => mine.lists.filter(l => l.kind !== 'fav');
+function toggleFav(c) {
+  let l = favs(); if (!l) { l = { id: 'fav', name: 'Favorites', kind: 'fav', m: 1, cards: {} }; mine.lists.push(l); }
+  const old = l.cards[c.id], on = !count(old), one = c.finishes.includes('normal') ? 'normal' : 'foil';
+  l.cards[c.id] = { normal: 0, foil: 0, at: Date.now(), m: stamp(old?.m) }; if (on) l.cards[c.id][one] = 1;
+  return save().then(() => on);
+}
+const target = () => normalLists().find(l => l.id === mine.last) || normalLists()[0];
 const count = q => q ? (q.normal || 0) + (q.foil || 0) : 0;
 const owned = id => mine.lists.reduce((n, l) => n + (l.kind === 'own' ? count(l.cards[id]) : 0), 0);
 function setQty(list, id, finish, n) {
@@ -176,7 +184,7 @@ function readBackup(text) {
       const n = Math.max(0, q.normal | 0), f = Math.max(0, q.foil | 0);
       if (n + f) cards[id] = { normal: n, foil: f, at: +q.at || Date.now() };
     }
-    return { id: /^[a-z0-9]{1,40}$/.test(l.id) ? l.id : 'l' + i, name: String(l.name || 'Collection').slice(0, 60), kind: l.kind === 'want' ? 'want' : 'own', cards };
+    return { id: /^[a-z0-9]{1,40}$/.test(l.id) ? l.id : 'l' + i, name: String(l.name || 'Collection').slice(0, 60), kind: l.id === 'fav' ? 'fav' : l.kind === 'want' ? 'want' : 'own', cards };
   });
   if (!lists.length) throw new Error('This backup holds no collections');
   return { currency: d.currency === 'eur' ? 'eur' : 'usd', lists };
@@ -185,21 +193,23 @@ function applyBackup(b) { // recorded as fresh changes, so signed-in devices fol
   const t = stamp(Math.max(0, ...mine.lists.flatMap(l => [l.m || 0, ...Object.values(l.cards).map(q => q.m || 0)])));
   b.lists.forEach((l, i) => { if (mine.dead[l.id]) l.id = 'r' + t.toString(36) + i; });
   const ids = new Set(b.lists.map(l => l.id));
-  for (const l of mine.lists) if (!ids.has(l.id)) mine.dead[l.id] = t;
+  const heart = ids.has('fav') ? null : favs(); // a backup without favorites leaves the current ones alone
+  for (const l of mine.lists) if (!ids.has(l.id) && l !== heart) mine.dead[l.id] = t;
   mine.lists = b.lists.map(l => {
     const old = listOf(l.id)?.cards || {}, cards = {};
     for (const [id, q] of Object.entries(old)) cards[id] = { normal: 0, foil: 0, at: q.at, m: t };
     for (const [id, q] of Object.entries(l.cards)) cards[id] = { ...q, m: t };
     return { ...l, m: t, cards };
   });
-  mine.currency = b.currency; mine.last = mine.lists[0].id; return save();
+  if (heart) mine.lists.push(heart);
+  mine.currency = b.currency; mine.last = normalLists()[0]?.id; return save();
 }
 const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
 function toCSV() {
   const rows = [['Collection', 'Kind', 'Name', 'Set', 'Number', 'Rarity', 'Finish', 'Quantity', 'Unit price ' + mine.currency.toUpperCase()]];
   for (const l of mine.lists) for (const [id, q] of Object.entries(l.cards)) {
     const c = catalog.byId.get(id);
-    for (const f of ['normal', 'foil']) if (q[f]) rows.push([l.name, l.kind === 'own' ? 'Owned' : 'Wishlist', c?.name || id, c?.set, c?.no, c?.rarity, f, q[f], c ? priceOf(c, f) ?? '' : '']);
+    for (const f of ['normal', 'foil']) if (q[f]) rows.push([l.name, l.kind === 'own' ? 'Owned' : l.kind === 'fav' ? 'Favorites' : 'Wishlist', c?.name || id, c?.set, c?.no, c?.rarity, f, q[f], c ? priceOf(c, f) ?? '' : '']);
   }
   return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 }
