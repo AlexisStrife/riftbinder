@@ -126,10 +126,11 @@ function mergeInto(to, from) { // returns whether `to` changed; keeps its list o
     else if ((l.m || 0) > (k.m || 0)) { k.name = l.name; k.kind = l.kind; k.m = l.m; diff = true; }
     for (const [id, q] of Object.entries(l.cards)) if (newer(q, k.cards[id])) { k.cards[id] = { ...q }; diff = true; }
   }
+  if ((from.prefs?.m || 0) > (to.prefs?.m || 0)) { to.prefs = JSON.parse(JSON.stringify(from.prefs)); diff = true; }
   const n = to.lists.length; to.lists = to.lists.filter(l => !to.dead?.[l.id]);
   return diff || to.lists.length !== n;
 }
-const pack = s => JSON.stringify({ v: 2, dead: s.dead || {}, lists: s.lists.map(l => ({ id: l.id, name: l.name, kind: l.kind, m: l.m || 0, cards: Object.fromEntries(Object.entries(l.cards).map(([id, q]) => [id, [q.normal || 0, q.foil || 0, q.at || 0, q.m || 0]])) })) });
+const pack = s => JSON.stringify({ v: 2, dead: s.dead || {}, prefs: s.prefs, lists: s.lists.map(l => ({ id: l.id, name: l.name, kind: l.kind, m: l.m || 0, cards: Object.fromEntries(Object.entries(l.cards).map(([id, q]) => [id, [q.normal || 0, q.foil || 0, q.at || 0, q.m || 0]])) })) });
 const unpack = t => { const d = JSON.parse(t); for (const l of d.lists) for (const id in l.cards) { const [normal, foil, at, m] = l.cards[id]; l.cards[id] = { normal, foil, at, m }; } return d; };
 function tidy() { // older data had no change times; and there is always at least one list
   mine.v = 2; mine.dead ||= {};
@@ -148,6 +149,10 @@ function toggleFav(c) {
   l.cards[c.id] = { normal: 0, foil: 0, at: Date.now(), m: stamp(old?.m) }; if (on) l.cards[c.id][one] = 1;
   return save().then(() => on);
 }
+// How the Sets screen looks. Hidden sets are remembered by name, so a new expansion always shows up.
+const SET_LINES = ['base', 'special', 'total'];
+const setPrefs = () => ({ hidden: mine.prefs?.hidden || [], lines: mine.prefs?.lines || SET_LINES });
+const saveSetPrefs = p => { mine.prefs = { hidden: [...p.hidden], lines: SET_LINES.filter(k => p.lines.includes(k)), m: stamp(mine.prefs?.m) }; return save(); };
 const target = () => normalLists().find(l => l.id === mine.last) || normalLists()[0];
 const count = q => q ? (q.normal || 0) + (q.foil || 0) : 0;
 const owned = id => mine.lists.reduce((n, l) => n + (l.kind === 'own' ? count(l.cards[id]) : 0), 0);

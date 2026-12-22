@@ -13,7 +13,7 @@ function toast(msg, act, fn) {
   const t = $('#toast'); t.textContent = msg;
   if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = () => { t.classList.remove('on'); fn(); }; t.append(b); }
   // an open modal dialog covers the page, so the message moves into it
-  (sheet.open ? sheet : document.body).append(t);
+  ($$('dialog[open]').at(-1) || document.body).append(t);
   t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), act ? 12000 : 2600);
 }
 const guard = p => p.catch(e => toast('Could not save: ' + (e.message || 'storage is full')));
@@ -94,14 +94,51 @@ function cardsScreen() {
 }
 
 /* ---------- sets ---------- */
+const LINE_NAMES = { base: 'Base', special: 'Special', total: 'Total' };
 function setsScreen() {
   const by = new Map(); for (const c of catalog.cards) { if (!by.has(c.set)) by.set(c.set, []); by.get(c.set).push(c); }
-  view.innerHTML = `<div class="head"><h1>Sets</h1></div><div class="rows">` + catalog.sets.filter(s => by.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)).map(s => {
-    const all = by.get(s.code), got = all.filter(c => owned(c.id)).length, today = new Date().toLocaleDateString('en-CA');
-    const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-    return `<a class="row" href="#cards" data-set="${esc(s.code)}"><span class="top"><h2>${esc(s.name)}</h2><span class="num">${got} / ${all.length}</span></span><span class="meter"><i style="width:${got / all.length * 100}%"></i></span><span class="soft small">${esc(s.code)} · ${when}</span></a>`;
-  }).join('') + '</div>';
-  $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, newFilter(), { on: { set: [a.dataset.set] } }));
+  const all = catalog.sets.filter(s => by.has(s.code)).sort((a, b) => b.date.localeCompare(a.date)), today = new Date().toLocaleDateString('en-CA');
+  const draw = () => {
+    const p = setPrefs(), shown = all.filter(s => !p.hidden.includes(s.code)), off = all.length - shown.length;
+    view.innerHTML = `<div class="head"><h1>Sets</h1><button id="custom">Customize</button></div><div class="rows">` + shown.map(s => {
+      const cards = by.get(s.code), part = { base: cards.filter(isBase), special: cards.filter(c => !isBase(c)), total: cards };
+      let lines = p.lines.filter(k => part[k].length); if (!lines.length) lines = ['total'];
+      if (lines.length === 2 && lines[1] === 'total' && part[lines[0]].length === cards.length) lines.pop(); // one kind only: the total would repeat it
+      const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+      return `<div class="row set-row"><a href="#cards" class="set-name" data-set="${esc(s.code)}"><h2>${esc(s.name)}</h2><span class="soft small">${esc(s.code)} · ${when}</span></a>${lines.map(k => {
+        const got = part[k].filter(c => owned(c.id)).length, n = part[k].length;
+        return `<a href="#cards" class="line" data-set="${esc(s.code)}" data-tier="${k}" aria-label="${LINE_NAMES[k]}: ${got} of ${n}"><span>${LINE_NAMES[k]}</span><span class="meter"><i style="width:${got / n * 100}%"></i></span><span class="num">${got} / ${n}</span></a>`;
+      }).join('')}</div>`;
+    }).join('') + `</div>${shown.length ? '' : '<div class="empty"><p>Every set is hidden.</p></div>'}${off ? `<p class="soft small" style="text-align:center;margin-top:16px">${off} ${off === 1 ? 'set' : 'sets'} hidden. <button class="bare" id="unhide">Choose sets</button></p>` : ''}`;
+    $$('[data-set]').forEach(a => a.onclick = () => Object.assign(filt, newFilter(), { on: { set: [a.dataset.set], ...(['base', 'special'].includes(a.dataset.tier) ? { tier: [a.dataset.tier] } : {}) } }));
+    $('#custom').onclick = customize; if ($('#unhide')) $('#unhide').onclick = customize;
+  };
+  function customize() {
+    const d = $('#filters'), p = setPrefs(); let hidden = new Set(p.hidden), lines = new Set(p.lines);
+    d.innerHTML = `<div class="fhead"><h2>Customize sets</h2><button type="button" class="bare" id="c-def">Default</button></div><div class="fbody">
+      <fieldset><legend>Show on each set</legend><div class="opts">${SET_LINES.map(k => `<button type="button" class="chip" data-line="${k}">${LINE_NAMES[k]}</button>`).join('')}</div></fieldset>
+      <fieldset><legend>Sets to show</legend><div class="opts" style="margin-bottom:8px"><button type="button" class="chip" id="c-all">All</button><button type="button" class="chip" id="c-main">Only main sets</button></div>
+      ${all.map(s => `<label class="tick"><input type="checkbox" data-code="${esc(s.code)}"><span>${esc(s.name)}<br><span class="soft small">${esc(s.code)} · ${by.get(s.code).length} cards</span></span></label>`).join('')}</fieldset></div>
+      <div class="ffoot"><button type="button" class="main" id="c-go"></button></div>`;
+    const show = () => {
+      $$('[data-line]', d).forEach(b => b.setAttribute('aria-pressed', lines.has(b.dataset.line))); $$('[data-code]', d).forEach(b => { b.checked = !hidden.has(b.dataset.code); });
+      const n = all.filter(s => !hidden.has(s.code)).length; $('#c-go').textContent = `Show ${n} ${n === 1 ? 'set' : 'sets'}`;
+    };
+    d.oninput = null;
+    d.onclick = e => {
+      if (e.target === d || e.target.id === 'c-go') return d.close();
+      const b = e.target.closest('[data-line]'), id = e.target.id;
+      if (b) { const k = b.dataset.line; if (!lines.has(k)) lines.add(k); else if (lines.size > 1) lines.delete(k); else toast('Keep at least one'); }
+      else if (id === 'c-def') { hidden = new Set(); lines = new Set(SET_LINES); }
+      else if (id === 'c-all') hidden = new Set();
+      else if (id === 'c-main') hidden = new Set(all.filter(s => PROMO_SETS.includes(s.code)).map(s => s.code));
+      else return; show();
+    };
+    d.onchange = e => { const k = e.target.dataset.code; if (!k) return; if (e.target.checked) hidden.delete(k); else hidden.add(k); show(); };
+    d.onclose = async () => { d.onchange = null; const same = JSON.stringify([[...hidden].sort(), SET_LINES.filter(k => lines.has(k))]) === JSON.stringify([p.hidden.slice().sort(), p.lines]); if (same) return; const done = saveSetPrefs({ hidden, lines: [...lines] }), y = scrollY; draw(); scrollTo(0, y); await guard(done); };
+    show(); d.showModal(); $('.fbody', d).scrollTop = 0;
+  }
+  draw();
 }
 
 /* ---------- collections ---------- */
