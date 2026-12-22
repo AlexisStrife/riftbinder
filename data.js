@@ -142,6 +142,20 @@ function setQty(list, id, finish, n) {
   list.cards[id] = q;
   return save();
 }
+// Adds every copy in `from` to `to`, then removes `from`, so no card is counted twice. Returns an undo.
+function mergeLists(from, to) {
+  const moved = JSON.parse(JSON.stringify(from));
+  const shift = (list, sign) => { for (const [id, q] of Object.entries(moved.cards)) if (count(q)) {
+    const o = list.cards[id], n = f => Math.max(0, Math.min(9999, (o?.[f] || 0) + sign * (q[f] || 0)));
+    list.cards[id] = { normal: n('normal'), foil: n('foil'), at: count(o) ? o.at : q.at, m: stamp(o?.m) };
+  } };
+  shift(to, 1); mine.dead[from.id] = stamp(from.m); mine.lists = mine.lists.filter(l => l.id !== from.id); mine.last = to.id;
+  return { saved: save(), undo() {
+    const t = Date.now(), back = { ...moved, id: 'l' + t.toString(36) + Math.random().toString(36).slice(2, 6), m: t }, dest = listOf(to.id);
+    for (const q of Object.values(back.cards)) q.m = t;
+    if (dest) shift(dest, -1); mine.lists.push(back); return save().then(() => back);
+  } };
+}
 const priceOf = (c, f) => c.p[f]?.[mine.currency] ?? null;
 const headline = c => { for (const f of c.finishes) { const v = priceOf(c, f); if (v != null) return v; } return null; };
 const money = v => v == null ? 'No price' : new Intl.NumberFormat('en-US', { style: 'currency', currency: mine.currency.toUpperCase() }).format(v);

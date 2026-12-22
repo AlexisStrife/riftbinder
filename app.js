@@ -14,7 +14,7 @@ function toast(msg, act, fn) {
   if (act) { const b = document.createElement('button'); b.textContent = act; b.onclick = () => { t.classList.remove('on'); fn(); }; t.append(b); }
   // an open modal dialog covers the page, so the message moves into it
   (sheet.open ? sheet : document.body).append(t);
-  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), act ? 5000 : 2600);
+  t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), act ? 12000 : 2600);
 }
 const guard = p => p.catch(e => toast('Could not save: ' + (e.message || 'storage is full')));
 function ask({ title, body = '', field, choices, ok = 'Save', danger }) {
@@ -120,11 +120,11 @@ function listsScreen() {
 }
 function listScreen(id) {
   const l = listOf(id); if (!l) { location.hash = 'lists'; return; }
-  const w = worth(l);
+  const w = worth(l), others = mine.lists.filter(x => x !== l && x.kind === l.kind);
   view.innerHTML = `<div class="head"><h1>${esc(l.name)}</h1><a class="btn" href="#lists">All</a></div>
   <div class="total"><div><span class="num">${money(w.v)}</span><small class="soft">${l.kind === 'want' ? 'cost to buy' : 'market value'}${w.unpriced ? `, ${w.unpriced} without a price` : ''}</small></div><div><span class="num">${w.n}</span><small class="soft">cards</small></div></div>
   <div class="bar"><input type="search" id="q" placeholder="Search in ${esc(l.name)}" aria-label="Search this collection" autocomplete="off" autocorrect="off">
-  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select><button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
+  <div class="chips"><select id="sort" aria-label="Sort"><option value="new">Latest added</option><option value="set">Set and number</option><option value="name">Name</option><option value="high">Price: high</option></select>${others.length && w.n ? '<button id="mix">Merge into…</button>' : ''}<button id="ren">Rename</button><button id="out">Export</button>${mine.lists.length > 1 ? '<button id="del" class="danger">Delete</button>' : ''}</div></div>
   <div class="grid" id="grid"></div>`;
   let stop = () => {};
   const draw = () => {
@@ -135,6 +135,12 @@ function listScreen(id) {
     if (!r.length) $('#grid').innerHTML = `<div class="empty" style="grid-column:1/-1"><p>${have.length ? 'Nothing here matches that search.' : 'This collection is empty. Scan a card, or find one by name.'}</p>${have.length ? '' : '<a class="btn main" href="#scan">Scan a card</a><a class="btn" href="#cards">Search cards</a>'}</div>`;
   };
   $('#q').oninput = draw; $('#sort').onchange = draw;
+  if ($('#mix')) $('#mix').onclick = async () => {
+    const r = await ask({ title: `Merge ${l.name}`, body: `Its ${w.n.toLocaleString('en')} ${w.n === 1 ? 'card is' : 'cards are'} added to what the other collection already has. ${l.name} is then removed, so nothing is counted twice.`, choices: { label: 'Add them to', of: others.map(x => [x.id, x.name]) }, ok: 'Merge' });
+    const from = listOf(id), to = r && listOf(r.pick); if (!from || !to) return;
+    const done = mergeLists(from, to); await guard(done.saved); location.hash = 'list-' + to.id;
+    toast(`Merged into ${to.name}`, 'Undo', async () => { const back = await done.undo().catch(e => toast('Could not undo: ' + e.message)); if (back) location.hash = 'list-' + back.id; });
+  };
   $('#out').onclick = async () => { const r = await ask({ title: 'Export ' + l.name, choices: { label: 'Format', of: Object.entries(EXPORTS).map(([k, x]) => [k, x.name]) }, ok: 'Export' }); if (r) giveFile(`${EXPORTS[r.pick].file}-${new Date().toLocaleDateString('en-CA')}.csv`, exportList(l, r.pick), 'text/csv'); };
   $('#ren').onclick = async () => { const r = await ask({ title: 'Rename collection', field: { label: 'Name', value: l.name } }); if (r?.text) { l.name = r.text; l.m = stamp(l.m); await guard(save()); listScreen(id); } };
   if ($('#del')) $('#del').onclick = async () => {
