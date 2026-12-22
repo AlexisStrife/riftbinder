@@ -257,6 +257,8 @@ const scanner = (() => {
     subs, get ready() { return ready; }, get done() { return done; }, get total() { return catalog.cards.length; },
     prepare() { return building ||= build().catch(e => { building = null; throw e; }).finally(tell); },
     reset() { building = null; ready = false; },
+    // every card in a photo of many: { cards: [{ quad, score, all: [{ card, score }] }], height }
+    async table(img, opt) { const r = await call({ op: 'table', rgba: img.data, w: img.width, h: img.height, opt }, [img.data.buffer]); r.cards.forEach(c => { c.all = c.all.map(x => ({ card: ids[x.i], score: x.score })); }); return r; },
     async match(img, guided) { return (await call({ op: 'match', rgba: img.data, w: img.width, h: img.height, guided }, [img.data.buffer])).map(r => ({ card: ids[r.i], score: r.score })); }
   };
 })();

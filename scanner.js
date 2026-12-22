@@ -129,27 +129,16 @@
     return P;
   }
 
-  function match(index, rgba, w, h, guided, keep = 24) {
-    const I = integrals(rgba, w, h), { n, fine, coarse } = index;
-    const best = new Float32Array(n).fill(-9), at = new Int32Array(n), P = poses(w, h, guided), f = new Float32Array(CDIM);
-    for (let p = 0; p < P.length; p++) {
-      normalise(sample(I, P[p], CW, CH, f), CW, CH);
-      for (let c = 0, o = 0; c < n; c++, o += CDIM) {
-        let d = 0;
-        for (let k = 0; k < CDIM; k += 4) d += f[k] * coarse[o + k] + f[k + 1] * coarse[o + k + 1] + f[k + 2] * coarse[o + k + 2] + f[k + 3] * coarse[o + k + 3];
-        if (d > best[c]) { best[c] = d; at[c] = p; }
-      }
-    }
-    const top = Array.from(best.keys()).sort((a, b) => best[b] - best[a]).slice(0, keep);
-    const g = new Float32Array(DIM);
-    const res = top.map(c => {
+  // Nudge a window's position, size, turn and corners until it fits card c best.
+  function climb(I, index, g, c, start) {
+    const fine = index.fine;
       const o = c * DIM;
       const score = q => {
         normalise(sample(I, q, GW, GH, g), GW, GH);
         let d = 0; for (let k = 0; k < DIM; k++) d += g[k] * fine[o + k];
         return d;
       };
-      let q = P[at[c]], s = score(q), step = Math.hypot(q[2] - q[0], q[3] - q[1]) * 0.05;
+      let q = start, s = score(q), step = Math.hypot(q[2] - q[0], q[3] - q[1]) * 0.05;
       const stop = step / 7;
       while (step > stop) {
         let moved = false;
@@ -167,11 +156,125 @@
         if (!moved) step /= 2;
       }
       return { i: c, score: s, quad: q };
-    });
+  }
+
+  function match(index, rgba, w, h, guided, keep = 24) {
+    const I = integrals(rgba, w, h), { n, coarse } = index;
+    const best = new Float32Array(n).fill(-9), at = new Int32Array(n), P = poses(w, h, guided), f = new Float32Array(CDIM);
+    for (let p = 0; p < P.length; p++) {
+      normalise(sample(I, P[p], CW, CH, f), CW, CH);
+      for (let c = 0, o = 0; c < n; c++, o += CDIM) {
+        let d = 0;
+        for (let k = 0; k < CDIM; k += 4) d += f[k] * coarse[o + k] + f[k + 1] * coarse[o + k + 1] + f[k + 2] * coarse[o + k + 2] + f[k + 3] * coarse[o + k + 3];
+        if (d > best[c]) { best[c] = d; at[c] = p; }
+      }
+    }
+    const top = Array.from(best.keys()).sort((a, b) => best[b] - best[a]).slice(0, keep);
+    const g = new Float32Array(DIM);
+    const res = top.map(c => climb(I, index, g, c, P[at[c]]));
     return res.sort((a, b) => b.score - a.score);
   }
 
-  root.Scanner = { DIM, ASPECT, fingerprint, buildIndex, match };
+  /* ---------- many cards in one photo ----------
+     Slides a card-shaped window over the photo and asks, everywhere, "which card looks most like this?".
+     It needs no edges, so touching cards, sleeves, binder pages and dark tables are fine. To make that
+     affordable every fingerprint is first squeezed to K numbers. */
+  const K = 40;
+  function squeeze(index) {
+    if (index.basis) return;
+    const { n, coarse } = index, C = new Float64Array(CDIM * CDIM);
+    for (let c = 0; c < n; c++) for (let i = 0, o = c * CDIM; i < CDIM; i++) { const v = coarse[o + i], r = i * CDIM; for (let j = i; j < CDIM; j++) C[r + j] += v * coarse[o + j]; }
+    for (let i = 0; i < CDIM; i++) for (let j = 0; j < i; j++) C[i * CDIM + j] = C[j * CDIM + i];
+    let B = Array.from({ length: K }, (_, k) => Float64Array.from({ length: CDIM }, (_, i) => Math.sin((k + 1) * (i + 1) * 12.9898) % 1));
+    for (let it = 0; it < 14; it++) {
+      B = B.map(b => { const o = new Float64Array(CDIM); for (let i = 0; i < CDIM; i++) { let d = 0; const r = i * CDIM; for (let j = 0; j < CDIM; j++) d += C[r + j] * b[j]; o[i] = d; } return o; });
+      for (let k = 0; k < K; k++) {
+        for (let m = 0; m < k; m++) { let d = 0; for (let i = 0; i < CDIM; i++) d += B[k][i] * B[m][i]; for (let i = 0; i < CDIM; i++) B[k][i] -= d * B[m][i]; }
+        const e = 1 / Math.sqrt(B[k].reduce((x, v) => x + v * v, 1e-30)); for (let i = 0; i < CDIM; i++) B[k][i] *= e;
+      }
+    }
+    const basis = new Float32Array(K * CDIM), small = new Float32Array(n * K);
+    B.forEach((b, k) => basis.set(b, k * CDIM));
+    for (let c = 0; c < n; c++) for (let k = 0; k < K; k++) { let d = 0; for (let i = 0; i < CDIM; i++) d += coarse[c * CDIM + i] * basis[k * CDIM + i]; small[c * K + k] = d; }
+    index.basis = basis; index.small = small;
+  }
+  const mid = q => [(q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4];
+  const tall = q => (Math.hypot(q[6] - q[0], q[7] - q[1]) + Math.hypot(q[4] - q[2], q[5] - q[3])) / 2;
+  const wide = q => (Math.hypot(q[2] - q[0], q[3] - q[1]) + Math.hypot(q[4] - q[6], q[5] - q[7])) / 2;
+  const apart = (a, b, f) => { const [x, y] = mid(a), [u, v] = mid(b); return Math.hypot(x - u, y - v) > f * Math.min(wide(a), wide(b)); };
+
+  function table(index, rgba, w, h, opt = {}) {
+    squeeze(index);
+    const I = integrals(rgba, w, h), { n, coarse, basis, small } = index, f = new Float32Array(CDIM), p = new Float32Array(K), g = new Float32Array(DIM);
+    let looks = 0;
+    // the three most similar cards for one window, or null where the photo is flat
+    const look = q => {
+      sample(I, q, CW, CH, f); looks++;
+      let m = 0, v = 0; for (let i = 0; i < CN; i++) m += f[i]; m /= CN; for (let i = 0; i < CN; i++) v += (f[i] - m) ** 2;
+      if (v < CN * 90) return null;
+      normalise(f, CW, CH);
+      for (let k = 0; k < K; k++) { let d = 0; const o = k * CDIM; for (let i = 0; i < CDIM; i += 4) d += f[i] * basis[o + i] + f[i + 1] * basis[o + i + 1] + f[i + 2] * basis[o + i + 2] + f[i + 3] * basis[o + i + 3]; p[k] = d; }
+      let a = -9, b = -9, c = -9, ai = 0, bi = 0, ci = 0;
+      for (let i = 0, o = 0; i < n; i++, o += K) {
+        let d = 0; for (let k = 0; k < K; k += 4) d += p[k] * small[o + k] + p[k + 1] * small[o + k + 1] + p[k + 2] * small[o + k + 2] + p[k + 3] * small[o + k + 3];
+        if (d > c) { if (d > a) { c = b; ci = bi; b = a; bi = ai; a = d; ai = i; } else if (d > b) { c = b; ci = bi; b = d; bi = i; } else { c = d; ci = i; } }
+      }
+      const full = i => { let d = 0; for (let k = 0, o = i * CDIM; k < CDIM; k++) d += f[k] * coarse[o + k]; return [i, d]; };
+      return [full(ai), full(bi), full(ci)].sort((x, y) => y[1] - x[1]);
+    };
+    const near = found => q => found.every(d => apart(q, d.quad, 0.62));
+    const sweep = (hh, turns, tilts, step, free, box) => {
+      const out = [];
+      for (const turn of turns) {
+        const side = turn % 180 !== 0, bw = side ? hh : hh * ASPECT, bh = side ? hh * ASPECT : hh, st = step * hh * ASPECT;
+        const x0 = box ? Math.max(bw * .3, box.x - hh * .5) : bw * .46, x1 = box ? Math.min(w - bw * .3, box.x + hh * .5) : w - bw * .46, y0 = box ? Math.max(bh * .3, box.y - hh * .5) : bh * .46, y1 = box ? Math.min(h - bh * .3, box.y + hh * .5) : h - bh * .46;
+        for (let y = y0; y <= y1; y += st) for (let x = x0; x <= x1; x += st) for (const t of tilts) {
+          const q = quad(x, y, hh * ASPECT, hh, turn + t); if (free && !free(q)) continue;
+          const r = look(q); if (r) out.push({ quad: q, top: r, s: r[0][1] });
+        }
+      }
+      return out;
+    };
+    // strongest windows, one per spot, each with the cards seen by the windows around it
+    const peaks = (W, max, min) => {
+      W.sort((a, b) => b.s - a.s); const P = [];
+      for (const c of W) {
+        if (c.s < min) break;
+        const same = P.find(q => !apart(q.quad, c.quad, 0.45));
+        if (same) { if (same.n++ < 12) for (const [i, s] of c.top) if (!(same.votes.get(i)?.s >= s)) same.votes.set(i, { s, quad: c.quad }); continue; }
+        if (P.length < max) P.push({ quad: c.quad, n: 1, votes: new Map(c.top.map(([i, s]) => [i, { s, quad: c.quad }])) });
+      }
+      return P;
+    };
+    const settle = P => P.map(k => {
+      const C = [...k.votes].sort((a, b) => b[1].s - a[1].s).slice(0, 6).map(([i, v]) => climb(I, index, g, i, v.quad)).sort((a, b) => b.score - a.score);
+      return { quad: C[0].quad, score: C[0].score, all: C };
+    });
+    const shaped = d => { const r = wide(d.quad) / tall(d.quad); return r > .52 && r < .95; };
+    const take = (found, D, min) => { for (const d of D.sort((a, b) => b.score - a.score)) if (d.score >= min && shaped(d) && found.every(x => apart(d.quad, x.quad, 0.62))) found.push(d); };
+
+    let size = opt.height; const found = (opt.skip || []).map(quad => ({ quad, old: true }));
+    if (!size) { // all cards on a table are the same size: find that size first
+      let W = []; const big = Math.min(h * .62, w * .62 / ASPECT);
+      for (let hh = big; hh > Math.max(h, w) * .085; hh /= 1.17) W = W.concat(peaks(sweep(hh, [0], [0], .17), 14, .5).map(p => ({ quad: p.quad, top: [...p.votes].map(([i, v]) => [i, v.s]).sort((a, b) => b[1] - a[1]).slice(0, 3), s: Math.max(...[...p.votes.values()].map(v => v.s)) })));
+      const D = settle(peaks(W, 36, .5)).filter(shaped).sort((a, b) => b.score - a.score), good = D.filter(d => d.score > .74);
+      const base = (good.length ? good : D.slice(0, 1)).map(d => tall(d.quad)).sort((a, b) => a - b);
+      if (!base.length) return { cards: [], height: 0, looks };
+      size = base[base.length >> 1];
+      take(found, D.filter(d => Math.abs(tall(d.quad) / size - 1) < .3), .7);
+    }
+    const fits = d => Math.abs(tall(d.quad) / size - 1) < .3, min = opt.at ? .4 : .58;
+    const rounds = opt.at ? [[[0, 90, 180, 270], [-7, 0, 7], .12, [.92, 1.04]]] : [[[0], [-7, 0, 7], .14, [.94, 1.05]], [[90, 270, 180], [-4, 4], .15, [1]], [[0], [-14, 14], .16, [1]]];
+    for (const [turns, tilts, st, scales] of rounds) {
+      let W = []; for (const k of scales) W = W.concat(sweep(size * k, turns, tilts, st, near(found), opt.at));
+      take(found, settle(peaks(W, opt.at ? 5 : 40, .42)).filter(fits), min);
+    }
+    let cards = found.filter(d => !d.old);
+    if (opt.at) cards = cards.sort((a, b) => Math.hypot(mid(a.quad)[0] - opt.at.x, mid(a.quad)[1] - opt.at.y) - Math.hypot(mid(b.quad)[0] - opt.at.x, mid(b.quad)[1] - opt.at.y)).slice(0, 1);
+    return { cards: cards.map(d => ({ quad: d.quad, score: d.score, all: d.all.map(c => ({ i: c.i, score: c.score })) })), height: size, looks };
+  }
+
+  root.Scanner = { DIM, ASPECT, fingerprint, buildIndex, match, table };
   if (typeof WorkerGlobalScope !== 'undefined' && root instanceof WorkerGlobalScope) {
     let index = null;
     root.onmessage = e => {
@@ -179,6 +282,7 @@
       try {
         if (m.op === 'print') root.postMessage({ id: m.id, out: fingerprint(m.rgba, m.w, m.h) });
         if (m.op === 'index') { index = buildIndex(m.prints, m.n); root.postMessage({ id: m.id, out: true }); }
+        if (m.op === 'table') root.postMessage({ id: m.id, out: table(index, m.rgba, m.w, m.h, m.opt) });
         if (m.op === 'match') root.postMessage({ id: m.id, out: match(index, m.rgba, m.w, m.h, m.guided) });
       } catch (err) { root.postMessage({ id: m.id, err: String(err && err.message || err) }); }
     };
