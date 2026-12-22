@@ -139,13 +139,19 @@ function setsScreen() {
       let lines = p.lines.filter(k => part[k].length); if (!lines.length) lines = ['total'];
       if (lines.length === 2 && lines[1] === 'total' && part[lines[0]].length === cards.length) lines.pop(); // one kind only: the total would repeat it
       const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-      return `<div class="row set-row"><a href="#set-${esc(s.code)}" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small when">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small about">${SET_INFO[s.code][1]}</span>` : ''}</a>${lines.map(k => {
+      return `<div class="row set-row"><a href="#set-${esc(s.code)}" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small when">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small about">${SET_INFO[s.code][1]}</span>` : ''}</a><button class="hide" data-hide="${esc(s.code)}" aria-label="Hide ${esc(s.name)}"><span aria-hidden="true">✕</span></button>${lines.map(k => {
         const got = part[k].filter(c => owned(c.id)).length, n = part[k].length;
         return `<a href="#set-${esc(s.code)}${k === 'total' ? '' : '-' + k}" class="line" data-set="${esc(s.code)}" data-tier="${k}" aria-label="${LINE_NAMES[k]}: ${got} of ${n}"><span>${LINE_NAMES[k]}</span><span class="meter"><i style="width:${got / n * 100}%"></i></span><span class="num">${got} / ${n}</span></a>`;
       }).join('')}</div>`;
     }).join('') + `</div>${shown.length ? '' : '<div class="empty"><p>Every set is hidden.</p></div>'}${off ? `<p class="soft small" style="text-align:center;margin-top:16px">${off} ${off === 1 ? 'set' : 'sets'} hidden. <button class="bare" id="unhide">Choose sets</button></p>` : ''}`;
     $$('[data-set]').forEach(a => a.onclick = () => { delete setFilters[a.hash]; }); // a tap starts fresh; going back keeps the filters
+    $$('[data-hide]').forEach(b => b.onclick = () => hide(b.dataset.hide));
     sizeSlider(); $('#custom').onclick = customize; if ($('#unhide')) $('#unhide').onclick = customize;
+  };
+  const put = async hidden => { const y = scrollY, done = saveSetPrefs({ hidden, lines: setPrefs().lines }); if ($('.sets')) { draw(); scrollTo(0, y); } await guard(done); };
+  const hide = code => {
+    put([...new Set([...setPrefs().hidden, code])]);
+    toast(`${all.find(s => s.code === code).name} hidden`, 'Undo', () => put(setPrefs().hidden.filter(c => c !== code)));
   };
   function customize() {
     const d = $('#filters'), p = setPrefs(); let hidden = new Set(p.hidden), lines = new Set(p.lines);
