@@ -61,7 +61,9 @@ async function page(url) {
 }
 async function tienda(u, cat, n) {
   cat ||= u.pathname === '/' ? 'search' : 'page';
-  const html = await page(cat === 'search' ? `${u.origin}/search/?q=riftbound&page=${n}` : `${u.origin}${u.pathname}?page=${n}`);
+  let html;
+  if (cat === 'page') html = await page(`${u.origin}${u.pathname}?page=${n}`);
+  else try { html = await page(`${u.origin}/search/?q=riftbound&page=${n}`); } catch (e) { if (e.code !== 'notfound') throw e; html = await page(u.origin + '/'); } // no search page: the home page tells what kind of site it is
   if (!/(mitiendanube|tiendanube|nuvemshop)\.com/i.test(html)) throw fail(502, 'This kind of store cannot be read.', 'unsupported');
   const items = [];
   for (const [, text] of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([^]*?)<\/script>/gi)) {
