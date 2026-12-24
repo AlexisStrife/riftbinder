@@ -127,10 +127,11 @@ function mergeInto(to, from) { // returns whether `to` changed; keeps its list o
     for (const [id, q] of Object.entries(l.cards)) if (newer(q, k.cards[id])) { k.cards[id] = { ...q }; diff = true; }
   }
   if ((from.prefs?.m || 0) > (to.prefs?.m || 0)) { to.prefs = JSON.parse(JSON.stringify(from.prefs)); diff = true; }
+  for (const [u, s] of Object.entries(from.shops || {})) if ((s.m || 0) > (to.shops?.[u]?.m || 0)) { (to.shops ||= {})[u] = { ...s }; diff = true; }
   const n = to.lists.length; to.lists = to.lists.filter(l => !to.dead?.[l.id]);
   return diff || to.lists.length !== n;
 }
-const pack = s => JSON.stringify({ v: 2, dead: s.dead || {}, prefs: s.prefs, lists: s.lists.map(l => ({ id: l.id, name: l.name, kind: l.kind, m: l.m || 0, cards: Object.fromEntries(Object.entries(l.cards).map(([id, q]) => [id, [q.normal || 0, q.foil || 0, q.at || 0, q.m || 0]])) })) });
+const pack = s => JSON.stringify({ v: 2, dead: s.dead || {}, prefs: s.prefs, shops: s.shops, lists: s.lists.map(l => ({ id: l.id, name: l.name, kind: l.kind, m: l.m || 0, cards: Object.fromEntries(Object.entries(l.cards).map(([id, q]) => [id, [q.normal || 0, q.foil || 0, q.at || 0, q.m || 0]])) })) });
 const unpack = t => { const d = JSON.parse(t); for (const l of d.lists) for (const id in l.cards) { const [normal, foil, at, m] = l.cards[id]; l.cards[id] = { normal, foil, at, m }; } return d; };
 function tidy() { // older data had no change times; and there is always at least one list
   mine.v = 2; mine.dead ||= {};

@@ -57,7 +57,7 @@ let goal = 0, fill = () => {};
 function pour(el, cards, opt) {
   let at = 0; const end = document.createElement('div'); end.style.height = '1px';
   el.innerHTML = ''; el.after(end);
-  const more = () => { el.insertAdjacentHTML('beforeend', cards.slice(at, at += 60).map(c => tile(c, opt)).join('')); if (at >= cards.length) io.disconnect(); };
+  const more = () => { el.insertAdjacentHTML('beforeend', cards.slice(at, at += 60).map(c => opt.draw ? opt.draw(c) : tile(c, opt)).join('')); if (at >= cards.length) io.disconnect(); };
   const io = new IntersectionObserver(e => e[0].isIntersecting && more(), { rootMargin: '900px' });
   more(); while (goal && at < cards.length && document.documentElement.scrollHeight < goal + innerHeight) more();
   fill = n => { while (at <= n && at < cards.length) more(); };
@@ -69,18 +69,18 @@ function pour(el, cards, opt) {
 const filt = newFilter(), listFilters = {}, setFilters = {};
 let onGrid = []; // the cards of the list on screen, in order
 const backButton = to => `<button class="back" data-back="${to}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Back</button>`;
-const SORT_NAMES = { new: 'Latest added', set: 'Set and number', name: 'Name', cost: 'Cost', high: 'Price: high', low: 'Price: low' };
+const SORT_NAMES = { new: 'Latest added', set: 'Set and number', name: 'Name', cost: 'Cost', high: 'Price: high', low: 'Price: low', cheap: 'Store price: low', dear: 'Store price: high' };
 const sortBox = (f, keys) => `<select id="sort" aria-label="Sort">${keys.map(k => `<option value="${k}"${k === f.sort ? ' selected' : ''}>${SORT_NAMES[k]}</option>`).join('')}</select>`;
 const filterButton = '<button id="filt"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filters</span></button>';
 // Search, sort and filters, shared by All cards and collections. `cards` returns what there is to choose from.
-function browse(f, list, cards, empty) {
+function browse(f, list, cards, empty, how) {
   let stop = () => {}, t; const grid = $('#grid');
   const draw = () => {
     stop(); const r = applyFilter(cards(), f, list), n = filterCount(f);
     $('#filt span').textContent = n ? `Filters (${n})` : 'Filters'; $('#filt').classList.toggle('main', !!n); filterChips($('#on'), f, draw);
     if (list) { let q = 0, v = 0; if (list.kind === 'fav') { q = r.length; v = r.reduce((a, c) => a + (headline(c) || 0), 0); } else for (const c of r) for (const x of ['normal', 'foil']) if (!f.on.finish?.length || f.on.finish.includes(x)) { const k = list.cards[c.id]?.[x] || 0; q += k; v += k * (priceOf(c, x) || 0); } $('#n').textContent = n || f.q ? `Showing ${q.toLocaleString('en')} ${q === 1 ? 'card' : 'cards'}, ${r.length} different, ${money(v)}` : ''; }
     else $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
-    stop = pour(grid, r, { list }); onGrid = r.map(c => c.id);
+    stop = pour(grid, r, { list, draw: how }); onGrid = r.map(c => c.id);
     if (!r.length) {
       grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${cards().length ? '<p>No cards match this search and these filters.</p><button id="clr">Clear all</button>' : empty}</div>`;
       if ($('#clr')) $('#clr').onclick = () => { clearFilter(f); f.q = $('#q').value = ''; draw(); };
@@ -193,7 +193,7 @@ function listsScreen() {
   const kinds = catalog.cards.filter(c => owned(c.id)).length;
   view.innerHTML = `<div class="head"><h1>My collections</h1><span class="links" style="flex-wrap:nowrap"><a class="btn" href="#import">Import</a><button id="new" class="main">New</button></span></div>
   <div class="total"><div><span class="num">${money(sum('v'))}</span><small class="soft">market value</small></div><div><span class="num">${sum('n')}</span><small class="soft">cards owned</small></div><div><span class="num">${kinds}</span><small class="soft">different cards</small></div></div>
-  <div class="rows">${mine.lists.slice().sort((a, b) => (a.kind === 'fav') - (b.kind === 'fav')).map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${l.kind === 'fav' ? `<span class="heart in">${HEART}</span> ` : ''}${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : l.kind === 'fav' ? ' · not counted as owned' : ''}</span></a>`; }).join('')}</div>${favs() ? '' : '<p class="soft small" style="margin-top:14px">Open any card and tap the heart to start your Favorites.</p>'}`;
+  <div class="rows">${mine.lists.slice().sort((a, b) => (a.kind === 'fav') - (b.kind === 'fav')).map(l => { const w = worth(l); return `<a class="row" href="#list-${esc(l.id)}"><span class="top"><h2>${l.kind === 'fav' ? `<span class="heart in">${HEART}</span> ` : ''}${esc(l.name)}</h2><span class="num">${money(w.v)}</span></span><span class="soft">${w.n} ${w.n === 1 ? 'card' : 'cards'}${l.kind === 'want' ? ' · Wishlist' : l.kind === 'fav' ? ' · not counted as owned' : ''}</span></a>`; }).join('')}${RELAY ? '<a class="row" href="#shops"><h2>Stores</h2><span class="soft">See which cards you are missing a store sells</span></a>' : ''}</div>${favs() ? '' : '<p class="soft small" style="margin-top:14px">Open any card and tap the heart to start your Favorites.</p>'}`;
   $('#new').onclick = async () => { const l = await newList(); if (l) location.hash = 'list-' + l.id; };
 }
 function listScreen(id) {
@@ -267,7 +267,7 @@ function openCard(id) {
   <div class="duo">${pic(c, 'normal')}<div class="info">
     <div class="titled">${favButton(c)}<h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div>
     <div class="facts">${c.domains.map(d => `<span>${dot(d)}${esc(d)}</span>`).join('')}<span>${esc([c.sup, c.type].filter(Boolean).join(' '))}</span><span>${esc(c.rarity)}</span>${[['energy', 'Energy'], ['power', 'Power'], ['might', 'Might']].filter(([k]) => c[k] != null).map(([k, n]) => `<span><span class="soft">${n}</span> <b class="num">${esc(c[k])}</b></span>`).join('')}</div>
-    <div class="own" id="own"></div>
+    <div class="own" id="own"></div>${cardOffers(c)}
     <div><table><thead><tr><th>${eur ? 'Cardmarket' : 'TCGplayer'}</th><th>${eur ? 'Trend' : 'Market'}</th><th>Lowest</th></tr></thead><tbody>${c.finishes.map(f => `<tr><td>${f === 'foil' ? 'Foil' : 'Normal'}</td><td class="num">${cell(c.p[f][mine.currency])}</td><td class="num">${cell(c.p[f][mine.currency + 'Low'])}</td></tr>`).join('')}</tbody></table></div>
     <div class="chart" id="chart"></div>
     ${c.text ? `<p class="rules">${symbols(c.text)}</p>` : ''}${c.flavour ? `<p class="soft rules"><i>${esc(c.flavour)}</i></p>` : ''}
@@ -498,10 +498,10 @@ function route() {
   if (!history.state || history.state.card) history.replaceState({ i }, '');
   trail[at = i] = { h: hash, y };
   leave?.(); leave = null; if (sheet.open) sheet.close(); if ($('#filters').open) { $('#filters').onclose = null; $('#filters').close(); }
-  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special))?$/), tab = set ? 'sets' : h.startsWith('list') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
+  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special))?$/), tab = set ? 'sets' : h.startsWith('list') || h.startsWith('shop') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   goal = y;
-  if (set) setScreen(set[1], set[2]); else ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
+  if (set) setScreen(set[1], set[2]); else if (RELAY && h === 'shops') shopsScreen(); else if (RELAY && h.startsWith('shop-')) shopScreen(h.slice(5)); else ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
   goal = 0; scrollTo(0, y);
 }
 async function start() {

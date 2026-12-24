@@ -1,3 +1,7 @@
+/* The address of your store relay (relay/worker.js), without a slash at the end. Empty hides Stores.
+   The same address must be in connect-src in index.html. */
+const RELAY = '';
+
 /* Paste your two Firebase values between the quotes to switch on accounts and sync.
    They identify the project and are safe to publish: the database rules protect the data. */
 const FIREBASE = {

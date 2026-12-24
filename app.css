@@ -111,3 +111,6 @@ fieldset{border:0;padding:0;margin:0}#filters legend{font:700 17px Saira,sans-se
 @media(min-width:700px){.flip{position:fixed;top:calc(50% - 28px);width:52px;height:56px}.flip.prev{left:max(8px,calc(50% - 514px))}.flip.next{right:max(8px,calc(50% - 514px))}}
 .set-row{position:relative}.hide{position:absolute;top:0;right:0;width:44px;height:44px;padding:0;background:none}.hide span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:rgb(8 18 17/.72);color:#fff;font-size:13px;line-height:1}.hide:focus-visible{outline-offset:-4px}
 @media(hover:hover){.hide:hover span{background:#081211}}
+.offer{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;align-content:start}.buy{min-height:40px;padding:4px 6px;gap:5px;font-size:15px;flex-wrap:wrap;line-height:1.1}.buy small{font-size:12px;font-weight:500}.warn{color:var(--bad)}.offer small{text-align:center}
+.shop{grid-template-columns:1fr auto;align-items:center}.shop a{color:inherit;text-decoration:none;display:grid;gap:4px}.shop button{width:44px;padding:0;background:none}
+.rest{margin-top:28px}.rest summary{min-height:44px;cursor:pointer}.rest li{margin:8px 0;overflow-wrap:anywhere}.rest a{color:inherit}
