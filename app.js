@@ -73,14 +73,14 @@ const SORT_NAMES = { new: 'Latest added', set: 'Set and number', name: 'Name', c
 const sortBox = (f, keys) => `<select id="sort" aria-label="Sort">${keys.map(k => `<option value="${k}"${k === f.sort ? ' selected' : ''}>${SORT_NAMES[k]}</option>`).join('')}</select>`;
 const filterButton = '<button id="filt"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg><span>Filters</span></button>';
 // Search, sort and filters, shared by All cards and collections. `cards` returns what there is to choose from.
-function browse(f, list, cards, empty, how) {
+function browse(f, list, cards, empty, how, shown) {
   let stop = () => {}, t; const grid = $('#grid');
   const draw = () => {
     stop(); const r = applyFilter(cards(), f, list), n = filterCount(f);
     $('#filt span').textContent = n ? `Filters (${n})` : 'Filters'; $('#filt').classList.toggle('main', !!n); filterChips($('#on'), f, draw);
     if (list) { let q = 0, v = 0; if (list.kind === 'fav') { q = r.length; v = r.reduce((a, c) => a + (headline(c) || 0), 0); } else for (const c of r) for (const x of ['normal', 'foil']) if (!f.on.finish?.length || f.on.finish.includes(x)) { const k = list.cards[c.id]?.[x] || 0; q += k; v += k * (priceOf(c, x) || 0); } $('#n').textContent = n || f.q ? `Showing ${q.toLocaleString('en')} ${q === 1 ? 'card' : 'cards'}, ${r.length} different, ${money(v)}` : ''; }
     else $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
-    stop = pour(grid, r, { list, draw: how }); onGrid = r.map(c => c.id);
+    stop = pour(grid, r, { list, draw: how }); onGrid = r.map(c => c.id); shown?.(r);
     if (!r.length) {
       grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${cards().length ? '<p>No cards match this search and these filters.</p><button id="clr">Clear all</button>' : empty}</div>`;
       if ($('#clr')) $('#clr').onclick = () => { clearFilter(f); f.q = $('#q').value = ''; draw(); };
@@ -477,7 +477,7 @@ function onRemoteChange() {
   const h = location.hash;
   if (sheet.open || $('#filters').open || $('#ask').open || h === '#scan' || h === '#table' || h === '#more' || h === '#import' || document.activeElement?.tagName === 'INPUT') { waiting = true; return; }
   waiting = false; const n = $$('#view .tile').length;
-  if (/^#(sets|lists|list-.+)$/.test(h)) route();
+  if (/^#(sets|lists|list-.+|cart-.+)$/.test(h)) route();
   else if (n) $$('#view .tile').forEach(t => { const c = catalog.byId.get(t.dataset.card); if (!c) return; const d = document.createElement('div'); d.innerHTML = tile(c); t.replaceWith(d.firstElementChild); });
 }
 document.addEventListener('focusout', () => setTimeout(() => waiting && onRemoteChange(), 300));
@@ -498,10 +498,10 @@ function route() {
   if (!history.state || history.state.card) history.replaceState({ i }, '');
   trail[at = i] = { h: hash, y };
   leave?.(); leave = null; if (sheet.open) sheet.close(); if ($('#filters').open) { $('#filters').onclose = null; $('#filters').close(); }
-  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special|same))?$/), tab = set ? 'sets' : h.startsWith('list') || h.startsWith('shop') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
+  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special|same))?$/), tab = set ? 'sets' : /^(list|shop|cart)/.test(h) || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   goal = y;
-  if (set) setScreen(set[1], set[2]); else if (RELAY && h === 'shops') shopsScreen(); else if (RELAY && h.startsWith('shop-')) shopScreen(h.slice(5)); else ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
+  if (set) setScreen(set[1], set[2]); else if (RELAY && h === 'shops') shopsScreen(); else if (RELAY && h.startsWith('shop-')) shopScreen(h.slice(5)); else if (RELAY && h.startsWith('cart-')) cartScreen(h.slice(5)); else ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
   goal = 0; scrollTo(0, y);
 }
 async function start() {

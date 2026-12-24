@@ -64,13 +64,46 @@ function matchShop(items) {
   return { offers, rest };
 }
 
+/* ---------- carts: what the user plans to buy, one per store ---------- */
+/* An entry is one product. At zero it stays as a marker, so removing it also reaches other devices. */
+const cartKey = o => o.u + (o.foil ? '|foil' : '|normal');
+const inCart = (url, k) => mine.carts?.[url]?.[k]?.n || 0;
+function setCart(url, changes) { // [[offer, card id, copies]]
+  const cart = (mine.carts ||= {})[url] ||= {};
+  for (const [o, id, n] of changes) { const k = o.k || cartKey(o); cart[k] = { id, n: Math.max(0, Math.min(99, n)), t: o.t, p: o.p, c: o.c, foil: !!o.foil, m: stamp(cart[k]?.m) }; }
+  return save();
+}
+// Each entry with today's price and stock, if the store still lists it
+function readCart(url, offers) {
+  const rows = Object.entries(mine.carts?.[url] || {}).filter(([, x]) => x.n > 0).map(([k, x]) => ({ ...x, k, c0: x.p, card: catalog.byId.get(x.id), now: offers?.get(x.id)?.find(o => cartKey(o) === k) }));
+  const price = r => (r.now ? r.now.p : r.p) || 0;
+  return { rows, copies: rows.reduce((a, r) => a + r.n, 0), sum: rows.reduce((a, r) => a + r.n * price(r), 0), cur: rows[0]?.now?.c || rows[0]?.c || '' };
+}
+// The same card and finish, in stock and cheaper at another saved store
+const cheaper = (o, id) => (shopNow?.others || []).flatMap(s => (s.offers.get(id) || []).filter(x => x.s && x.p && o.p && x.c === o.c && x.foil === !!o.foil && x.p < o.p).map(x => ({ ...x, at: s.name }))).sort((a, b) => a.p - b.p)[0];
+async function otherStores(url) {
+  const r = []; for (const s of shops()) if (s.url !== url) { const v = await store.get(shopKey + s.url).catch(() => null); if (v) r.push({ name: s.name, offers: matchShop(v.items).offers }); } return r;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-cart]'); if (!b || !shopNow) return;
+  const id = b.dataset.id, o = shopNow.offers.get(id)?.find(o => cartKey(o) === b.dataset.cart); if (!o) return;
+  const on = !inCart(shopNow.url, b.dataset.cart), done = setCart(shopNow.url, [[o, id, on ? 1 : 0]]);
+  drawCart(); await guard(done);
+});
+function drawCart() { // the buttons and the cart total on the store page
+  $$('[data-cart]').forEach(b => { const n = inCart(shopNow.url, b.dataset.cart); b.setAttribute('aria-pressed', !!n); b.firstElementChild.textContent = n > 1 ? n : n ? '✓' : '+'; });
+  const go = $('#cartgo'); if (go) { const c = readCart(shopNow.url, shopNow.offers); go.innerHTML = c.copies ? `Cart (${c.copies}) <span class="num">${esc(cash(c.sum, c.cur))}</span>` : 'Cart is empty'; go.classList.toggle('main', !!c.copies); }
+}
+const cartButton = (o, id, name) => { const k = cartKey(o), n = shopNow ? inCart(shopNow.url, k) : 0; return `<button class="incart" data-cart="${esc(k)}" data-id="${esc(id)}" aria-pressed="${!!n}" aria-label="${esc(name)} in cart"><span>${n > 1 ? n : n ? '✓' : '+'}</span></button>`; };
+
 /* ---------- screens ---------- */
 let shopNow = null; // the store on screen: its offers per card, also shown inside the card
 const cash = (n, c) => n == null ? 'See price' : `${c || ''} ${n.toLocaleString(c === 'ARS' ? 'es-AR' : 'en', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`.trim();
 const ago = t => { const m = Math.round((Date.now() - t) / 6e4); return m < 2 ? 'just now' : m < 60 ? m + ' minutes ago' : m < 1440 ? Math.round(m / 60) + (m < 90 ? ' hour ago' : ' hours ago') : new Date(t).toLocaleDateString('en', { month: 'short', day: 'numeric' }); };
 const buy = (o, label) => `<a class="btn buy" target="_blank" rel="noopener noreferrer" href="${esc(o.u)}" title="${esc(o.t)}">${label}</a>`;
-const offerTile = c => { const o = shopNow.offers.get(c.id)[0]; return `<div class="offer">${tile(c)}${buy(o, `<span class="num">${esc(cash(o.p, o.c))}</span>${o.foil ? '<small>foil</small>' : ''}`)}${o.s ? '' : '<small class="soft">Sold out</small>'}${o.unsure ? '<small class="warn">Check the number</small>' : ''}</div>`; };
-const cardOffers = c => { const l = shopNow && location.hash.startsWith('#shop-') && shopNow.offers.get(c.id); return l ? `<div class="own"><h3>At ${esc(shopNow.name)}</h3><div class="links">${l.map(o => buy(o, `${o.foil ? 'Foil' : 'Normal'} <span class="num">${esc(cash(o.p, o.c))}</span>${o.s ? '' : ' · sold out'}`)).join('')}</div></div>` : ''; };
+const offerTile = c => { const o = shopNow.offers.get(c.id)[0]; return `<div class="offer">${tile(c)}${buy(o, `<span class="num">${esc(cash(o.p, o.c))}</span>${o.foil ? '<small>foil</small>' : ''}`)}${o.s ? '' : '<small class="soft">Sold out</small>'}${o.unsure ? '<small class="warn">Check the number</small>' : ''}${lessNote(cheaper(o, c.id))}${cartButton(o, c.id, c.name)}</div>`; };
+const lessNote = x => x ? `<small class="less">${esc(cash(x.p, x.c))} at ${esc(x.at)}</small>` : '';
+const cardOffers = c => { const l = shopNow && location.hash.startsWith('#shop-') && shopNow.offers.get(c.id); return l ? `<div class="own"><h3>At ${esc(shopNow.name)}</h3>${l.map(o => `<div class="pick">${buy(o, `${o.foil ? 'Foil' : 'Normal'} <span class="num">${esc(cash(o.p, o.c))}</span>${o.s ? '' : ' · sold out'}`)}${cartButton(o, c.id, c.name)}${lessNote(cheaper(o, c.id))}</div>`).join('')}</div>` : ''; };
 SORTS.cheap = (a, b) => shopPrice(a, 1e15) - shopPrice(b, 1e15); SORTS.dear = (a, b) => shopPrice(b, -1) - shopPrice(a, -1);
 const shopPrice = (c, none) => shopNow?.offers.get(c.id)?.[0].p ?? none;
 
@@ -79,9 +112,9 @@ function shopsScreen() {
     <div class="find">${backButton('#lists')}<input id="surl" type="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="main" id="sgo">Search this store</button><p class="soft small" id="smsg" role="status"></p></form>
     <div class="rows" id="slist"></div>`;
   const list = async () => {
-    const l = shops(); $('#slist').innerHTML = l.map(s => `<div class="row shop"><a href="#shop-${s.id}"><h2>${esc(s.name)}</h2><span class="soft small" data-when="${s.id}">${esc(new URL(s.url).hostname)}</span></a><button data-drop="${esc(s.url)}" aria-label="Remove ${esc(s.name)}">✕</button></div>`).join('');
+    const l = shops(); $('#slist').innerHTML = l.map(s => `<div class="row shop"><a href="#shop-${s.id}"><h2>${esc(s.name)}</h2><span class="soft small" data-when="${s.id}">${esc(new URL(s.url).hostname)}</span><span class="small" data-carted="${s.id}"></span></a><button data-drop="${esc(s.url)}" aria-label="Remove ${esc(s.name)}">✕</button></div>`).join('');
     $$('[data-drop]').forEach(b => b.onclick = async () => { const u = b.dataset.drop, old = mine.shops[u]; const p = keepShop(u, { name: old.name, gone: true }); list(); toast(`${old.name} removed`, 'Undo', async () => { const q = keepShop(u, { name: old.name }); if ($('#slist')) list(); await guard(q); }); await guard(p); });
-    for (const s of l) { const v = await store.get(shopKey + s.url).catch(() => null), e = $(`[data-when="${s.id}"]`); if (v && e) { const { offers } = matchShop(v.items), n = catalog.cards.filter(c => offers.get(c.id)?.[0].s && !owned(c.id)).length; e.textContent = `${n} ${n === 1 ? 'card' : 'cards'} you are missing in stock · read ${ago(v.at)}`; } }
+    for (const s of l) { const cart = readCart(s.url), ce = $(`[data-carted="${s.id}"]`); if (cart.copies && ce) ce.textContent = `Cart: ${cart.copies} ${cart.copies === 1 ? 'card' : 'cards'}, ${cash(cart.sum, cart.cur)}`; const v = await store.get(shopKey + s.url).catch(() => null), e = $(`[data-when="${s.id}"]`); if (v && e) { const { offers } = matchShop(v.items), n = catalog.cards.filter(c => offers.get(c.id)?.[0].s && !owned(c.id)).length; e.textContent = `${n} ${n === 1 ? 'card' : 'cards'} you are missing in stock · read ${ago(v.at)}`; } }
   };
   list();
   $('#sform').onsubmit = async e => {
@@ -98,16 +131,25 @@ const shopFilters = {};
 async function shopScreen(id) {
   const s = shops().find(x => x.id === id); if (!s) return location.replace('#shops');
   let gone = false; const back = goal; leave = () => { gone = true; };
-  let v = await store.get(shopKey + s.url).catch(() => null); if (gone) return;
+  let v = await store.get(shopKey + s.url).catch(() => null); const others = await otherStores(s.url); if (gone) return;
   const f = shopFilters[id] ||= Object.assign(newFilter(), { on: { copies: ['missing'] }, all: false });
   const draw = () => {
-    const { offers, rest } = matchShop(v.items); shopNow = { name: s.name, offers }; const cards = catalog.cards.filter(c => offers.has(c.id));
+    const { offers, rest } = matchShop(v.items); shopNow = { name: s.name, url: s.url, offers, others }; const cards = catalog.cards.filter(c => offers.has(c.id));
     view.innerHTML = `<div class="head"><h1>${esc(s.name)}</h1><span class="soft num" id="n"></span></div>
     <p class="soft small" id="read" role="status">Read ${ago(v.at)}. Store prices can change.</p>
     <div class="bar"><div class="find">${backButton('#shops')}<input type="search" id="q" placeholder="Search in this store" aria-label="Search this store" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(f.q)}"></div>
-    <div class="chips">${filterButton}${sortBox(f, ['set', 'cheap', 'dear', 'name'])}<button id="sold" aria-pressed="${f.all}">${f.all ? 'Hide' : 'Show'} sold out</button><button id="again">Read again</button><button id="sname">Rename</button></div><div class="chips" id="on"></div></div>
+    <div class="chips">${filterButton}${sortBox(f, ['set', 'cheap', 'dear', 'name'])}<button id="sold" aria-pressed="${f.all}">${f.all ? 'Hide' : 'Show'} sold out</button><button id="again">Read again</button><button id="sname">Rename</button></div><div class="chips" id="on"></div>
+    <div class="sum"><span id="sum" role="status"></span><a class="btn" id="cartgo" href="#cart-${id}"></a></div></div>
     <div class="grid offers" id="grid"></div>${rest.length ? `<details class="rest"><summary>${rest.length} products not matched to a card</summary><p class="soft small">Boxes, sleeves and playmats, and titles the app could not read.</p><ul>${rest.map(x => `<li><a target="_blank" rel="noopener noreferrer" href="${esc(x.u)}">${esc(x.t)}</a>${x.s ? '' : ' <span class="soft small">sold out</span>'}</li>`).join('')}</ul></details>` : ''}`;
-    browse(f, null, () => cards.filter(c => f.all || offers.get(c.id)[0].s), '<p>Nothing in stock here.</p>', offerTile);
+    browse(f, null, () => cards.filter(c => f.all || offers.get(c.id)[0].s), '<p>Nothing in stock here.</p>', offerTile, r => {
+      const l = r.map(c => [offers.get(c.id)[0], c.id]), free = l.filter(([o]) => o.s && !inCart(s.url, cartKey(o))), sum = l.reduce((a, [o]) => a + (o.p || 0), 0);
+      $('#sum').innerHTML = l.length ? `<b class="num">${esc(cash(sum, l[0][0].c))}</b> <span class="soft small">for 1 of each (${l.length})</span>${free.length ? ' <button class="bare" id="addall">Add all</button>' : ''}` : '';
+      if ($('#addall')) $('#addall').onclick = async () => {
+        const done = setCart(s.url, free.map(([o, i]) => [o, i, 1])); drawCart(); $('#addall').remove();
+        toast(`${free.length} added to the cart`, 'Undo', () => { const p = setCart(s.url, free.map(([o, i]) => [o, i, 0])); if (!gone) { drawCart(); $('#q').oninput({ target: $('#q') }); } guard(p); }); await guard(done);
+      };
+      drawCart();
+    });
     const stop = leave; leave = () => { gone = true; stop(); };
     $('#sold').onclick = () => { f.all = !f.all; leave(); gone = false; draw(); };
     $('#again').onclick = fresh;
@@ -120,4 +162,26 @@ async function shopScreen(id) {
   };
   if (v) { goal = back; draw(); goal = 0; scrollTo(0, back); return; }
   view.innerHTML = `<div class="head"><h1>${esc(s.name)}</h1></div>${backButton('#shops')}<p class="soft" id="read" role="status" style="margin-top:14px"></p>`; fresh();
+}
+
+async function cartScreen(id) {
+  const s = shops().find(x => x.id === id); if (!s) return location.replace('#shops');
+  let gone = false; const back = goal; leave = () => { gone = true; };
+  const v = await store.get(shopKey + s.url).catch(() => null), others = await otherStores(s.url); if (gone) return;
+  const offers = v ? matchShop(v.items).offers : new Map(); shopNow = { name: s.name, url: s.url, offers, others };
+  const draw = () => {
+    const c = readCart(s.url, offers), out = c.rows.filter(r => !r.now?.s).length; c.rows.sort((a, b) => (a.card?.set || '').localeCompare(b.card?.set || '') || (a.card?.num || 0) - (b.card?.num || 0) || a.foil - b.foil);
+    view.innerHTML = `<div class="head"><h1>Cart</h1><span class="soft">${esc(s.name)}</span></div>
+    <div class="bar"><div class="find">${backButton('#shop-' + id)}<span class="carttotal"><b class="num">${esc(cash(c.sum, c.cur))}</b><small class="soft">${c.copies} ${c.copies === 1 ? 'card' : 'cards'}</small></span>${c.copies ? '<button id="empty" class="danger">Empty</button>' : ''}</div></div>
+    ${v ? `<p class="soft small">Prices read ${ago(v.at)}. This is your own list: nothing is reserved or sent to the store.${out ? ` ${out} ${out === 1 ? 'is' : 'are'} not in stock now.` : ''}</p>` : ''}
+    <div class="cart">${c.rows.map(r => { const p = r.now ? r.now.p : r.p, less = r.now && cheaper(r.now, r.id), name = r.card?.name || r.t; return `<div class="row item">${r.card ? `<button class="tile" data-card="${esc(r.id)}" aria-label="Open ${esc(name)}">${pic(r.card)}</button>` : '<span></span>'}
+      <div><h3>${esc(name)}</h3><p class="soft small">${r.card ? esc(r.card.set + ' ' + r.card.no) : ''}${r.foil ? ' · Foil' : ''}${r.card && owned(r.id) ? ' · you own ' + owned(r.id) : ''}</p>
+      <p>${buy({ u: r.now?.u || r.k.replace(/\|\w+$/, ''), t: r.t }, `<span class="num">${esc(cash(p, r.now?.c || r.c))}</span>`)}</p>
+      ${!r.now ? '<small class="warn">No longer listed</small>' : !r.now.s ? '<small class="warn">Sold out</small>' : ''}${r.now?.p && r.p && r.now.p !== r.p ? `<small class="soft">Was ${esc(cash(r.p, r.c))} when added</small>` : ''}${lessNote(less)}</div>
+      <div class="num step"><button data-n="${esc(r.k)}" data-by="-1" aria-label="One less ${esc(name)}">−</button><span>${r.n}</span><button data-n="${esc(r.k)}" data-by="1" aria-label="One more ${esc(name)}">+</button></div></div>`; }).join('')}</div>
+    ${c.rows.length ? '' : '<div class="empty"><p>Your cart for this store is empty. Tap + on a card to add it.</p></div>'}`;
+    $$('[data-n]').forEach(b => b.onclick = async () => { const r = c.rows.find(r => r.k === b.dataset.n), y = scrollY, n = r.n + +b.dataset.by, done = setCart(s.url, [[r, r.id, n]]); draw(); scrollTo(0, y); if (!n) toast('Removed', 'Undo', () => { const p = setCart(s.url, [[r, r.id, 1]]); if (!gone) draw(); guard(p); }); await guard(done); });
+    if ($('#empty')) $('#empty').onclick = async () => { const old = c.rows.map(r => [r, r.id, r.n]), done = setCart(s.url, c.rows.map(r => [r, r.id, 0])); draw(); toast('Cart emptied', 'Undo', () => { const p = setCart(s.url, old); if (!gone) draw(); guard(p); }); await guard(done); };
+  };
+  draw(); scrollTo(0, back);
 }
