@@ -12,15 +12,24 @@ function cleanShop(text) {
 }
 
 /* ---------- reading ---------- */
+// Why a store could not be read. Each says whether the problem is the address, the store or the app.
+const REASONS = {
+  unreachable: 'Nothing answered at that address. Check that it is spelled correctly, or that the store is online.',
+  notfound: 'The store answered, but that page does not exist. Try its Riftbound page or its home page.',
+  refused: 'The store is there, but it blocks automatic reading. This does not tell you whether it sells singles.',
+  down: 'The store is having problems right now. Try again later.',
+  unsupported: 'That website works, but the app cannot read this kind of store. This does not tell you whether it sells singles.'
+};
 async function askRelay(q) {
   let r; try { r = await fetch(RELAY + '/?' + new URLSearchParams(q), { credentials: 'omit', referrerPolicy: 'no-referrer' }); } catch { throw new Error(navigator.onLine ? 'The store reader did not answer. Try again in a minute.' : 'You are offline.'); }
-  const d = await r.json().catch(() => ({})); if (!r.ok || !Array.isArray(d.items)) throw new Error(d.error || 'The store could not be read.'); return d;
+  const d = await r.json().catch(() => ({})); if (!r.ok || !Array.isArray(d.items)) throw Object.assign(new Error(REASONS[d.code] || d.error || 'The store could not be read. Try again in a minute.'), { code: d.code }); return d;
 }
 async function readShop(url, tell = () => {}) {
   const first = await askRelay({ url }), items = [...first.items]; let pages = Math.min(first.pages || 1, 60), next = 2, done = 1;
   const page = async n => { for (let k = 0; ; k++) try { return await askRelay({ url, kind: first.kind, cat: first.cat, page: n }); } catch (e) { if (k === 2) throw e; await new Promise(r => setTimeout(r, 800 * (k + 1))); } };
-  tell(done, pages);
-  if (first.kind === 'shopify') while (next <= pages) { const d = await page(next++); items.push(...d.items); pages = Math.min(d.pages, 60); tell(next - 1, pages); }
+  tell(done, first.kind === 'tienda' ? 0 : pages);
+  const urls = new Set(items.map(x => x.u));
+  if (first.kind !== 'woo') while (next <= pages) { const d = await page(next++), n = d.items.filter(x => !urls.has(x.u)); if (!n.length) break; n.forEach(x => urls.add(x.u)); items.push(...d.items); pages = Math.min(d.pages, 60); tell(next - 1, first.kind === 'tienda' ? 0 : pages); }
   else await Promise.all([1, 2, 3].map(async () => { while (next <= pages) { const d = await page(next++); items.push(...d.items); tell(++done, pages); } }));
   const seen = new Set(), v = { at: Date.now(), items: items.filter(x => { const k = x.u + '|' + x.t; return x.t && /^https:\/\//.test(x.u) && !seen.has(k) && seen.add(k); }) };
   await store.set(shopKey + url, v); return v;
@@ -29,7 +38,7 @@ async function readShop(url, tell = () => {}) {
 /* ---------- from a product title to a card ---------- */
 const plainNo = n => String(n).toLowerCase().replace('*', 's').replace(/^([a-z]*)0+(?=\d)/, '$1');
 const bareName = n => fold(n.replace(/\([^)]*\)/g, ' '));
-const SEALED = /\b(playmats?|sleeves?|booster|box|bundle|deck|display|lote|dice|binder|toploaders?|folios?|carpeta|protectores|mazo|sobres?)\b/i;
+const SEALED = /\b(playmats?|sleeves?|booster|box|bundle|deck|display|lote|dice|binder|toploaders?|folios?|carpetas?|protectores|mazos?|sobres?|packs?|cases?|cajas?|kits?|bulk|combos?|pre-?\s?rift|prerelease|preventa|tapetes?)\b/i;
 let shopIndex = null;
 function indexCards() {
   if (shopIndex?.at === catalog.at && shopIndex.n === catalog.cards.length) return shopIndex;
@@ -96,6 +105,17 @@ function drawCart() { // the buttons and the cart total on the store page
 }
 const cartButton = (o, id, name) => { const k = cartKey(o), n = shopNow ? inCart(shopNow.url, k) : 0; return `<button class="incart" data-cart="${esc(k)}" data-id="${esc(id)}" aria-pressed="${!!n}" aria-label="${esc(name)} in cart"><span>${n > 1 ? n : n ? '✓' : '+'}</span></button>`; };
 
+// What a store that could be read turned out to have
+function verdict(items) {
+  const { offers, rest } = matchShop(items), rift = items.filter(x => /rift\s?bound/i.test(x.t)), loose = rest.filter(x => !SEALED.test(x.t) && /rift\s?bound|\d{1,3}[a-z]?\s*\/\s*\d{2,3}/i.test(x.t)).length;
+  if (offers.size) return null;
+  if (loose) return { code: 'unclear', text: `The app read ${items.length} products. ${loose} may be single cards, but their titles do not say which card they are.`, list: rest };
+  if (rift.length || (items.length && items.every(x => SEALED.test(x.t)))) return { code: 'sealed', text: `The app can read this store, but it has no single cards: its ${rift.length || items.length} Riftbound products are things like packs, decks, sleeves and playmats.`, list: rift.length ? rift : items };
+  return { code: 'none', text: 'The app can read this store, but found no Riftbound products there. If it does sell them, paste the link of its Riftbound page.', list: [] };
+}
+const productList = l => `<ul>${l.map(x => `<li><a target="_blank" rel="noopener noreferrer" href="${esc(x.u)}">${esc(x.t)}</a> <span class="soft small">${esc(cash(x.p, x.c))}${x.s ? '' : ', sold out'}</span></li>`).join('')}</ul>`;
+const paging = (a, b) => b ? `Reading page ${a} of ${b}…` : `Reading page ${a}…`;
+
 /* ---------- screens ---------- */
 let shopNow = null; // the store on screen: its offers per card, also shown inside the card
 const cash = (n, c) => n == null ? 'See price' : `${c || ''} ${n.toLocaleString(c === 'ARS' ? 'es-AR' : 'en', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`.trim();
@@ -109,21 +129,28 @@ const shopPrice = (c, none) => shopNow?.offers.get(c.id)?.[0].p ?? none;
 
 function shopsScreen() {
   view.innerHTML = `<div class="head"><h1>Stores</h1></div><form class="row" id="sform" novalidate><label for="surl"><h3>Find cards you are missing</h3></label><p class="soft small">Paste a store's Riftbound page, or its home page.</p>
-    <div class="find">${backButton('#lists')}<input id="surl" type="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="main" id="sgo">Search this store</button><p class="soft small" id="smsg" role="status"></p></form>
+    <div class="find">${backButton('#lists')}<input id="surl" type="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="main" id="sgo">Search this store</button><p class="soft small" id="smsg" role="status"></p><div class="rest" id="sfound" hidden></div></form>
     <div class="rows" id="slist"></div>`;
   const list = async () => {
     const l = shops(); $('#slist').innerHTML = l.map(s => `<div class="row shop"><a href="#shop-${s.id}"><h2>${esc(s.name)}</h2><span class="soft small" data-when="${s.id}">${esc(new URL(s.url).hostname)}</span><span class="small" data-carted="${s.id}"></span></a><button data-drop="${esc(s.url)}" aria-label="Remove ${esc(s.name)}">✕</button></div>`).join('');
     $$('[data-drop]').forEach(b => b.onclick = async () => { const u = b.dataset.drop, old = mine.shops[u]; const p = keepShop(u, { name: old.name, gone: true }); list(); toast(`${old.name} removed`, 'Undo', async () => { const q = keepShop(u, { name: old.name }); if ($('#slist')) list(); await guard(q); }); await guard(p); });
-    for (const s of l) { const cart = readCart(s.url), ce = $(`[data-carted="${s.id}"]`); if (cart.copies && ce) ce.textContent = `Cart: ${cart.copies} ${cart.copies === 1 ? 'card' : 'cards'}, ${cash(cart.sum, cart.cur)}`; const v = await store.get(shopKey + s.url).catch(() => null), e = $(`[data-when="${s.id}"]`); if (v && e) { const { offers } = matchShop(v.items), n = catalog.cards.filter(c => offers.get(c.id)?.[0].s && !owned(c.id)).length; e.textContent = `${n} ${n === 1 ? 'card' : 'cards'} you are missing in stock · read ${ago(v.at)}`; } }
+    for (const s of l) { const cart = readCart(s.url), ce = $(`[data-carted="${s.id}"]`); if (cart.copies && ce) ce.textContent = `Cart: ${cart.copies} ${cart.copies === 1 ? 'card' : 'cards'}, ${cash(cart.sum, cart.cur)}`; const v = await store.get(shopKey + s.url).catch(() => null), e = $(`[data-when="${s.id}"]`); if (v && e) { const { offers } = matchShop(v.items); if (!offers.size) { e.textContent = `No single cards last time · read ${ago(v.at)}`; continue; } const n = catalog.cards.filter(c => offers.get(c.id)?.[0].s && !owned(c.id)).length; e.textContent = `${n} ${n === 1 ? 'card' : 'cards'} you are missing in stock · read ${ago(v.at)}`; } }
   };
   list();
   $('#sform').onsubmit = async e => {
     e.preventDefault(); const url = cleanShop($('#surl').value), msg = $('#smsg'), go = $('#sgo'); if (!url) { msg.textContent = 'Paste the address of the store, for example https://store.com/riftbound'; return; }
-    go.disabled = true; msg.textContent = 'Reading the store…';
+    const found = $('#sfound'); found.hidden = true; msg.className = 'soft small'; go.disabled = true; msg.textContent = 'Reading the store…';
     try {
-      const v = await readShop(url, (a, b) => { msg.textContent = `Reading page ${a} of ${b}…`; }); if (!v.items.length) throw new Error('No Riftbound products were found there.');
-      const known = mine.shops?.[url]; await guard(keepShop(url, { name: known?.name || shopName(url) })); if (msg.isConnected) location.hash = 'shop-' + hashOf(url);
-    } catch (x) { msg.textContent = x.message; } finally { go.disabled = false; }
+      const v = await readShop(url, (a, b) => { msg.textContent = paging(a, b); }), known = mine.shops?.[url], no = verdict(v.items);
+      const add = async () => { await guard(keepShop(url, { name: known?.name || shopName(url) })); };
+      if (no) {
+        msg.className = 'found-no'; msg.textContent = no.text;
+        found.hidden = false; found.innerHTML = `${known && !known.gone ? '' : '<button type="button" id="keepit">Save it anyway, to check again later</button>'}${no.list.length ? `<details><summary>See the ${no.list.length} products</summary>${productList(no.list)}</details>` : ''}`;
+        if ($('#keepit')) $('#keepit').onclick = async e => { e.target.remove(); await add(); if ($('#slist')) list(); toast('Store saved'); };
+        return;
+      }
+      await add(); if (msg.isConnected) location.hash = 'shop-' + hashOf(url);
+    } catch (x) { msg.className = 'found-no'; msg.textContent = x.message; } finally { go.disabled = false; }
   };
 }
 const shopName = url => { const h = new URL(url).hostname.replace(/^www\./, '').split('.')[0].replace(/[-_]+/g, ' '); return h[0].toUpperCase() + h.slice(1); };
@@ -140,8 +167,8 @@ async function shopScreen(id) {
     <div class="bar"><div class="find">${backButton('#shops')}<input type="search" id="q" placeholder="Search in this store" aria-label="Search this store" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(f.q)}"></div>
     <div class="chips">${filterButton}${sortBox(f, ['set', 'cheap', 'dear', 'name'])}<button id="sold" aria-pressed="${f.all}">${f.all ? 'Hide' : 'Show'} sold out</button><button id="again">Read again</button><button id="sname">Rename</button></div><div class="chips" id="on"></div>
     <div class="sum"><span id="sum" role="status"></span><a class="btn" id="cartgo" href="#cart-${id}"></a></div></div>
-    <div class="grid offers" id="grid"></div>${rest.length ? `<details class="rest"><summary>${rest.length} products not matched to a card</summary><p class="soft small">Boxes, sleeves and playmats, and titles the app could not read.</p><ul>${rest.map(x => `<li><a target="_blank" rel="noopener noreferrer" href="${esc(x.u)}">${esc(x.t)}</a>${x.s ? '' : ' <span class="soft small">sold out</span>'}</li>`).join('')}</ul></details>` : ''}`;
-    browse(f, null, () => cards.filter(c => f.all || offers.get(c.id)[0].s), '<p>Nothing in stock here.</p>', offerTile, r => {
+    <div class="grid offers" id="grid"></div>${rest.length ? `<details class="rest"><summary>${rest.length} products not matched to a card</summary><p class="soft small">Boxes, sleeves and playmats, and titles the app could not read.</p>${productList(rest)}</details>` : ''}`;
+    browse(f, null, () => cards.filter(c => f.all || offers.get(c.id)[0].s), offers.size ? '<p>All its single cards are sold out right now.</p>' : `<p>${esc(verdict(v.items).text)}</p>`, offerTile, r => {
       const l = r.map(c => [offers.get(c.id)[0], c.id]), free = l.filter(([o]) => o.s && !inCart(s.url, cartKey(o))), sum = l.reduce((a, [o]) => a + (o.p || 0), 0);
       $('#sum').innerHTML = l.length ? `<b class="num">${esc(cash(sum, l[0][0].c))}</b> <span class="soft small">for 1 of each (${l.length})</span>${free.length ? ' <button class="bare" id="addall">Add all</button>' : ''}` : '';
       if ($('#addall')) $('#addall').onclick = async () => {
@@ -157,7 +184,7 @@ async function shopScreen(id) {
   };
   const fresh = async () => {
     const say = t => { if (!gone && $('#read')) $('#read').textContent = t; }, b = $('#again'); if (b) b.disabled = true; say('Reading the store…');
-    try { const n = await readShop(s.url, (a, b) => say(`Reading page ${a} of ${b}…`)); if (gone) return; v = n; const y = scrollY; leave(); gone = false; goal = y; draw(); goal = 0; scrollTo(0, y); }
+    try { const n = await readShop(s.url, (a, b) => say(paging(a, b))); if (gone) return; v = n; const y = scrollY; leave(); gone = false; goal = y; draw(); goal = 0; scrollTo(0, y); }
     catch (x) { say(x.message); if (b) b.disabled = false; }
   };
   if (v) { goal = back; draw(); goal = 0; scrollTo(0, back); return; }

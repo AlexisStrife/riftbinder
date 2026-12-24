@@ -7,7 +7,7 @@
 const APP = 'https://alexisstrife.github.io';
 const PER = 100;
 
-const fail = (status, error) => Object.assign(new Error(error), { status });
+const fail = (status, error, code = 'address') => Object.assign(new Error(error), { status, code });
 function shopUrl(text) {
   let u; try { u = new URL(text); } catch { throw fail(400, 'That is not a web address.'); }
   const h = u.hostname;
@@ -51,14 +51,38 @@ async function shopify(u, cat, page) {
   }))) };
 }
 
+/* Tiendanube: each product on a list page carries a small machine-readable description. Only that is used. */
+async function page(url) {
+  let r; try { r = await fetch(url, { headers: { accept: 'text/html', 'user-agent': 'Riftbinder personal card tracker' }, signal: AbortSignal.timeout(20000) }); } catch { throw fail(502, 'Nothing answered at that address.', 'unreachable'); }
+  const s = r.status;
+  if (!r.ok) { await r.body?.cancel(); throw s === 404 || s === 410 ? fail(502, 'That page does not exist.', 'notfound') : [401, 403, 429, 503].includes(s) ? fail(502, `The store refused (${s}).`, 'refused') : s === 530 ? fail(502, 'Nothing answered at that address.', 'unreachable') : fail(502, `The store has a problem (${s}).`, 'down'); }
+  if (!/html/i.test(r.headers.get('content-type') || '')) { await r.body?.cancel(); throw fail(502, 'That is not a store page.', 'unsupported'); }
+  return r.text();
+}
+async function tienda(u, cat, n) {
+  cat ||= u.pathname === '/' ? 'search' : 'page';
+  const html = await page(cat === 'search' ? `${u.origin}/search/?q=riftbound&page=${n}` : `${u.origin}${u.pathname}?page=${n}`);
+  if (!/(mitiendanube|tiendanube|nuvemshop)\.com/i.test(html)) throw fail(502, 'This kind of store cannot be read.', 'unsupported');
+  const items = [];
+  for (const [, text] of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([^]*?)<\/script>/gi)) {
+    let d; try { d = JSON.parse(text); } catch { continue; }
+    if (d?.['@type'] !== 'Product') continue;
+    const o = [d.offers].flat()[0] || {}, link = d.mainEntityOfPage?.['@id'] || o.url;
+    items.push({ t: plain(d.name), u: link, p: parseFloat(o.price ?? o.lowPrice) || null, c: plain(o.priceCurrency).slice(0, 3), s: !/OutOfStock|SoldOut|Discontinued/i.test(o.availability || '') });
+  }
+  return { kind: 'tienda', cat, pages: items.length ? n + 1 : n, total: 0, items };
+}
+
 async function answer(q) {
-  const u = shopUrl(q.get('url') || ''), page = +(q.get('page') || 1), kind = q.get('kind') || '', cat = q.get('cat') || '';
-  if (!(Number.isInteger(page) && page >= 1 && page <= 100)) throw fail(400, 'Wrong page.');
-  if (kind === 'woo') { if (!/^(\d{1,12}|search)$/.test(cat)) throw fail(400, 'Wrong category.'); return woo(u, cat, page); }
-  if (kind === 'shopify') return shopify(u, cat, page);
+  const u = shopUrl(q.get('url') || ''), page0 = +(q.get('page') || 1), kind = q.get('kind') || '', cat = q.get('cat') || '';
+  if (!(Number.isInteger(page0) && page0 >= 1 && page0 <= 100)) throw fail(400, 'Wrong page.');
+  if (kind === 'woo') { if (!/^(\d{1,12}|search)$/.test(cat)) throw fail(400, 'Wrong category.'); return woo(u, cat, page0); }
+  if (kind === 'shopify') return shopify(u, cat, page0);
+  if (kind === 'tienda') { if (!/^(search|page)$/.test(cat)) throw fail(400, 'Wrong category.'); return tienda(u, cat, page0); }
   const tries = u.pathname.includes('/collections/') ? [shopify, woo] : [woo, shopify]; let refused = 0;
-  for (const f of tries) try { return await f(u, '', page); } catch (e) { if ([401, 403, 429, 503].includes(e.from)) refused = e.from; }
-  throw fail(502, refused ? `The store refused to share its catalog (${refused}).` : 'This store does not publish its catalog in a way the app can read.');
+  for (const f of tries) try { return await f(u, '', page0); } catch (e) { if ([401, 403, 429, 503].includes(e.from)) refused = e.from; }
+  try { return await tienda(u, '', page0); }
+  catch (e) { throw refused && e.code === 'unsupported' ? fail(502, `The store refused (${refused}).`, 'refused') : e; }
 }
 
 export default {
@@ -68,6 +92,6 @@ export default {
     if (req.headers.get('origin') !== APP) return say(403, { error: 'Only Riftbinder may use this.' });
     if (req.method !== 'GET') return say(405, { error: 'Only reading is allowed.' });
     try { const r = await answer(new URL(req.url).searchParams); r.items = r.items.filter(x => /^https:\/\//.test(x.u || '')); return say(200, r); }
-    catch (e) { return say(e.status || 502, { error: e.status ? e.message : 'The store did not answer.' }); }
+    catch (e) { return say(e.status || 502, { error: e.status ? e.message : 'The store did not answer.', code: e.code || 'down' }); }
   }
 };

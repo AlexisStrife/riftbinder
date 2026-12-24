@@ -33,7 +33,7 @@ On iPhone the installed app has its own storage, separate from Safari, so sign i
 ## Stores (optional, Cloudflare free plan)
 `relay/worker.js` is a small Cloudflare Worker that reads a shop's public product list for the app. It returns only names, prices, stock and links, answers only this app, and is never told anything about you.
 To set it up: create a Worker, paste in the file, deploy, and switch off its logs. Put its address in `config.js` (`RELAY`) and in `connect-src` in `index.html`. If the app moves to another address, change `APP` at the top of the Worker.
-It reads WooCommerce and Shopify stores.
+It reads WooCommerce, Shopify and Tiendanube stores.
 
 ## How saving works
 Everything is saved on the device first, so the app works offline. When signed in, changes go up about a second later, and other open devices check every 45 seconds. Changes merge card by card, and the newest change to a card wins.

@@ -82,7 +82,7 @@ function browse(f, list, cards, empty, how, shown) {
     else $('#n').textContent = r.length.toLocaleString('en') + (r.length === 1 ? ' card' : ' cards');
     stop = pour(grid, r, { list, draw: how }); onGrid = r.map(c => c.id); shown?.(r);
     if (!r.length) {
-      grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${cards().length ? '<p>No cards match this search and these filters.</p><button id="clr">Clear all</button>' : empty}</div>`;
+      grid.innerHTML = `<div class="empty" style="grid-column:1/-1">${cards().length ? `<p>${onlyMissing(f) ? 'You already have every card here.' : 'No cards match this search and these filters.'}</p><button id="clr">${onlyMissing(f) ? 'Show them all' : 'Clear all'}</button>` : empty}</div>`;
       if ($('#clr')) $('#clr').onclick = () => { clearFilter(f); f.q = $('#q').value = ''; draw(); };
     }
   };
@@ -93,6 +93,7 @@ function browse(f, list, cards, empty, how, shown) {
   $('#filt').onclick = () => openFilters(cards(), f, list, () => { draw(); top(); });
   draw(); leave = () => { stop(); clearTimeout(t); };
 }
+const onlyMissing = f => !f.q && filterCount(f) === 1 && f.on.copies?.[0] === 'missing';
 function cardsScreen() {
   view.innerHTML = `<div class="head"><h1>All cards</h1><span class="soft num" id="n"></span></div>
   <div class="bar"><input type="search" id="q" placeholder="Search by name or number" aria-label="Search cards" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" value="${esc(filt.q)}">
