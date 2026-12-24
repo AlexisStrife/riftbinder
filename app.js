@@ -274,6 +274,7 @@ function openCard(id) {
     ${c.text ? `<p class="rules">${symbols(c.text)}</p>` : ''}${c.flavour ? `<p class="soft rules"><i>${esc(c.flavour)}</i></p>` : ''}
     <p class="soft small">${[c.artist && 'Art by ' + esc(c.artist), c.tags.map(esc).join(', ')].filter(Boolean).join(' · ')}</p>
     <div class="links">${c.tcgId ? `<a class="btn" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/${encodeURIComponent(c.tcgId)}">TCGplayer</a>` : ''}${/^https:\/\/www\.cardmarket\.com\//.test(c.cmUrl || '') ? `<a class="btn" target="_blank" rel="noopener" href="${esc(c.cmUrl)}">Cardmarket</a>` : ''}</div>
+    ${lookups(c)}
   </div></div>
   ${kin.length > 1 ? `<div><h3>Other printings</h3><div class="strip">${kin.map(x => tile(x, { on: x === c })).join('')}</div></div>` : ''}</div>`;
   $('.x', sheet).onclick = () => sheet.close();

@@ -1,5 +1,14 @@
 /* Stores: reads a shop's Riftbound catalogue through the relay and shows which cards are missing here.
    Shop data is never trusted: it is escaped on screen, and only https links are used. */
+/* Stores that sell singles but do not allow automatic reading. The app never reads them: each card only gets a
+   link that opens the store's own search in the browser. */
+const BY_HAND = [
+  { name: 'TCG Fans', host: 'tcg.fans', home: 'https://tcg.fans/riftbound', find: 'https://tcg.fans/riftbound/search?query=', about: 'Marketplace: many sellers for each card, in pesos.' },
+  { name: 'Phoenix Reborn', host: 'phoenixreborn.com.ar', home: 'https://phoenixreborn.com.ar/categoria-producto/riftbound/singles-riftbound/', find: 'https://phoenixreborn.com.ar/?post_type=product&s=', about: 'Large singles catalog. Stores in Buenos Aires and La Plata.' },
+  { name: 'El Perchero', host: 'elpercherotcg.com', home: 'https://www.elpercherotcg.com/riftbound', find: 'https://www.elpercherotcg.com/catalog?q=', about: 'Online from Villa del Parque. Also brings cards from abroad.' }
+];
+const byHand = url => BY_HAND.find(s => new URL(url).hostname.replace(/^www\./, '') === s.host);
+const lookups = c => `<div class="elsewhere"><h3>Search in Argentina</h3><div class="links">${BY_HAND.map(s => `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(s.find + encodeURIComponent(c.name.replace(/\([^)]*\)/g, ' ').replace(/[,/]+/g, ' ').replace(/\s+/g, ' ').trim()))}">${esc(s.name)}</a>`).join('')}</div></div>`;
 const shopKey = 'shop:';
 const hashOf = s => { let h = 5381; for (const c of s) h = (h * 33 ^ c.charCodeAt(0)) >>> 0; return h.toString(36); };
 const shops = () => Object.entries(mine.shops || {}).filter(([, s]) => !s.gone).map(([url, s]) => ({ url, name: s.name, id: hashOf(url) })).sort((a, b) => a.name.localeCompare(b.name));
@@ -38,7 +47,8 @@ async function readShop(url, tell = () => {}) {
 /* ---------- from a product title to a card ---------- */
 const plainNo = n => String(n).toLowerCase().replace('*', 's').replace(/^([a-z]*)0+(?=\d)/, '$1');
 const bareName = n => fold(n.replace(/\([^)]*\)/g, ' '));
-const SEALED = /\b(playmats?|sleeves?|booster|box|bundle|deck|display|lote|dice|binder|toploaders?|folios?|carpetas?|protectores|mazos?|sobres?|packs?|cases?|cajas?|kits?|bulk|combos?|pre-?\s?rift|prerelease|preventa|tapetes?)\b/i;
+const SEALED = /\b(playmats?|sleeves?|booster|box|bundle|deck|display|lote|dice|binder|toploaders?|folios?|carpetas?|protectores|mazos?|sobres?|packs?|cases?|cajas?|kits?|bulk|combos?|pre-?\s?rift|prerelease|preventa|tapetes?|vaults?)\b/i;
+const FOREIGN = /\b(french|chinese|japanese|korean|german|italian|spanish|portuguese|franc[eé]s|chin[oa]|japon[eé]s|coreano|alem[aá]n|italiano)\b/i; // only English copies are tracked
 let shopIndex = null;
 function indexCards() {
   if (shopIndex?.at === catalog.at && shopIndex.n === catalog.cards.length) return shopIndex;
@@ -53,7 +63,7 @@ function setOf(title, ix) {
 // The printed number decides, but only if the name agrees; shops make typing mistakes and number promos their own way.
 function cardFor(title) {
   const ix = indexCards(), set = setOf(title, ix); if (!set) return null;
-  const m = title.match(/\b([A-Z]?\d{1,3}[a-z]?\*?)\s*[/-]\s*\d{2,3}\b/) || title.match(new RegExp(`\\b${set}[\\s-]+([A-Z]?\\d{2,3}[a-z]?\\*?)(?![\\w/])`)), no = m && plainNo(m[1]);
+  const m = title.match(/\b([A-Z]?\d{1,3}[a-z]?\*?)(?:-STAR)?\s*[/-]\s*\d{2,3}\b/) || title.match(/\b(R\d{2}[a-z]?)\b/) || title.match(new RegExp(`\\b${set}[\\s-]+([A-Z]?\\d{2,3}[a-z]?\\*?)(?![\\w/])`)), no = m && plainNo(m[1]);
   const t = ' ' + bareName(title) + ' ', said = c => { const n = bareName(c.name); return t.includes(' ' + n + ' ') || t.replace(/ /g, '').startsWith(n.replace(/ /g, '')); };
   const at = (no && ix.no.get(set + ' ' + no)) || [], exact = at.find(said); if (exact) return { c: exact };
   if (SEALED.test(title) && !no) return null;
@@ -66,7 +76,7 @@ const isFoil = t => /\b(foil|holo)\b/i.test(t) && !/\bnon[- ]?foil\b/i.test(t);
 function matchShop(items) {
   const offers = new Map(), rest = [];
   for (const x of items) {
-    const m = cardFor(x.t); if (!m) { rest.push(x); continue; }
+    const m = FOREIGN.test(x.t) ? null : cardFor(x.t); if (!m) { rest.push(x); continue; }
     if (!offers.has(m.c.id)) offers.set(m.c.id, []); offers.get(m.c.id).push({ ...x, foil: isFoil(x.t), unsure: m.unsure });
   }
   for (const l of offers.values()) l.sort((a, b) => b.s - a.s || (a.p ?? 1e15) - (b.p ?? 1e15));
@@ -107,7 +117,7 @@ const cartButton = (o, id, name) => { const k = cartKey(o), n = shopNow ? inCart
 
 // What a store that could be read turned out to have
 function verdict(items) {
-  const { offers, rest } = matchShop(items), rift = items.filter(x => /rift\s?bound/i.test(x.t)), loose = rest.filter(x => !SEALED.test(x.t) && /rift\s?bound|\d{1,3}[a-z]?\s*\/\s*\d{2,3}/i.test(x.t)).length;
+  const { offers, rest } = matchShop(items), rift = items.filter(x => /rift\s?bound/i.test(x.t)), open = rest.filter(x => !SEALED.test(x.t)), numbered = open.filter(x => /\d{1,3}[a-z]?\s*\/\s*\d{2,3}/i.test(x.t)).length, loose = numbered || (rift.length && open.filter(x => rift.includes(x)).length * 2 > rift.length ? open.length : 0);
   if (offers.size) return null;
   if (loose) return { code: 'unclear', text: `The app read ${items.length} products. ${loose} may be single cards, but their titles do not say which card they are.`, list: rest };
   if (rift.length || (items.length && items.every(x => SEALED.test(x.t)))) return { code: 'sealed', text: `The app can read this store, but it has no single cards: its ${rift.length || items.length} Riftbound products are things like packs, decks, sleeves and playmats.`, list: rift.length ? rift : items };
@@ -130,7 +140,9 @@ const shopPrice = (c, none) => shopNow?.offers.get(c.id)?.[0].p ?? none;
 function shopsScreen() {
   view.innerHTML = `<div class="head"><h1>Stores</h1></div><form class="row" id="sform" novalidate><label for="surl"><h3>Find cards you are missing</h3></label><p class="soft small">Paste a store's Riftbound page, or its home page.</p>
     <div class="find">${backButton('#lists')}<input id="surl" type="url" inputmode="url" placeholder="https://…" autocomplete="off" autocapitalize="off" spellcheck="false"></div><button class="main" id="sgo">Search this store</button><p class="soft small" id="smsg" role="status"></p><div class="rest" id="sfound" hidden></div></form>
-    <div class="rows" id="slist"></div>`;
+    <div class="rows" id="slist"></div>
+    <h2 class="byhand">Stores to check yourself</h2><p class="soft small">They sell singles but do not allow apps to read them. Open any card to search for it there with one tap.</p>
+    <div class="rows">${BY_HAND.map(s => `<a class="row" target="_blank" rel="noopener noreferrer" href="${esc(s.home)}"><h2>${esc(s.name)}</h2><span class="soft small">${esc(s.about)}</span></a>`).join('')}</div>`;
   const list = async () => {
     const l = shops(); $('#slist').innerHTML = l.map(s => `<div class="row shop"><a href="#shop-${s.id}"><h2>${esc(s.name)}</h2><span class="soft small" data-when="${s.id}">${esc(new URL(s.url).hostname)}</span><span class="small" data-carted="${s.id}"></span></a><button data-drop="${esc(s.url)}" aria-label="Remove ${esc(s.name)}">✕</button></div>`).join('');
     $$('[data-drop]').forEach(b => b.onclick = async () => { const u = b.dataset.drop, old = mine.shops[u]; const p = keepShop(u, { name: old.name, gone: true }); list(); toast(`${old.name} removed`, 'Undo', async () => { const q = keepShop(u, { name: old.name }); if ($('#slist')) list(); await guard(q); }); await guard(p); });
@@ -150,7 +162,7 @@ function shopsScreen() {
         return;
       }
       await add(); if (msg.isConnected) location.hash = 'shop-' + hashOf(url);
-    } catch (x) { msg.className = 'found-no'; msg.textContent = x.message; } finally { go.disabled = false; }
+    } catch (x) { const s = byHand(url); msg.className = 'found-no'; msg.textContent = s ? `${s.name} sells singles but does not allow automatic reading. Every card in the app has a button that searches it there.` : x.message; } finally { go.disabled = false; }
   };
 }
 const shopName = url => { const h = new URL(url).hostname.replace(/^www\./, '').split('.')[0].replace(/[-_]+/g, ' '); return h[0].toUpperCase() + h.slice(1); };
