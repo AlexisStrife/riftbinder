@@ -58,6 +58,17 @@ const extraId = (set, no) => `extra-${set}-${no}`.toLowerCase();
    overnumbered, signed, showcase, metal, and the promos, some of which the service does not label. */
 const PROMO_SETS = ['OPP', 'PR', 'JDG', 'RFTB', 'SGN', 'GRFT', 'KDA'];
 const isBase = c => !c.variant && !['Showcase', 'Promo'].includes(c.rarity) && !PROMO_SETS.includes(c.set) && !/\((metal|ultimate|champion|top \d+)\)$/i.test(c.name) && !/^r\d+[a-z]$/.test(c.no);
+/* Three kinds of card. `same`: a promo that is an ordinary card again, with the same art and number and only a promo
+   mark. `special`: everything else that is not base, so different art, metal, and the Champion and Top 8 prizes. */
+const AWARD = /\((metal|ultimate|champion|top \d+)\)$/i;
+let baseNos = null;
+function tierOf(c) {
+  if (isBase(c)) return 'base';
+  if (c.variant || AWARD.test(c.name) || !(PROMO_SETS.includes(c.set) || c.rarity === 'Promo')) return 'special';
+  const key = x => x.oracle + '|' + x.no.toLowerCase().replace(/^([a-z]*)0+(?=\d)/, '$1').replace(/^(t\d+)g$/, '$1');
+  if (baseNos?.of !== catalog.cards) baseNos = { of: catalog.cards, all: new Set(catalog.cards.filter(isBase).map(key)) };
+  return baseNos.all.has(key(c)) ? 'same' : 'special';
+}
 let printings = new Map(); // every version of the same card
 const ownsAnyVersion = c => (printings.get(c.oracle) || [c]).some(x => owned(x.id));
 function useCatalog(d) {

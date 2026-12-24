@@ -96,7 +96,7 @@ fieldset{border:0;padding:0;margin:0}#filters legend{font:700 17px Saira,sans-se
 .size{display:flex;align-items:center;gap:10px;color:var(--soft);max-width:340px;margin-left:auto}.size svg{width:20px;height:20px;fill:currentColor;flex:none}.size input{flex:1;padding:0;border:0;background:none;accent-color:var(--gold);cursor:pointer;touch-action:pan-y}
 .set-row{container-type:inline-size;align-content:start;overflow:hidden;padding:0 0 12px}.set-name>:not(.art),.line{margin-inline:16px}
 .art{display:block;aspect-ratio:16/9;margin-bottom:10px;background:var(--line);overflow:hidden}.art img{width:100%;height:100%;object-fit:cover;display:block}.art.card img{object-position:50% 18%}
-.set-row a{color:inherit;text-decoration:none}.set-name{display:grid;gap:2px;margin-bottom:2px}.line{display:grid;grid-template-columns:58px 1fr 84px;align-items:center;gap:10px;min-height:32px;font-size:15px}.line .num{text-align:right}.line[data-tier=special] .meter i{background:var(--chaos)}.line[data-tier=total] .meter i{background:var(--soft)}
+.set-row a{color:inherit;text-decoration:none}.set-name{display:grid;gap:2px;margin-bottom:2px}.line{display:grid;grid-template-columns:58px 1fr 84px;align-items:center;gap:10px;min-height:32px;font-size:15px}.line .num{text-align:right}.line[data-tier=special] .meter i{background:var(--chaos)}.line[data-tier=same] .meter i{background:var(--mind)}.line[data-tier=total] .meter i{background:var(--soft)}
 .tick{display:flex;gap:14px;align-items:center;min-height:52px;border-top:1px solid var(--line)}.tick input{width:22px;min-height:22px;height:22px;flex:none;accent-color:var(--gold)}
 /* set tiles: less text as they get smaller */
 @container (max-width:270px){

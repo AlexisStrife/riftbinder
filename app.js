@@ -111,7 +111,7 @@ function setScreen(code, tier) {
   <div class="grid" id="grid"></div>`;
   browse(f, null, () => cards, '');
 }
-const LINE_NAMES = { base: 'Base', special: 'Special', total: 'Total' };
+const LINE_NAMES = { base: 'Base', special: 'Special', same: 'Promo', total: 'Total' };
 /* a set's own art; without it (or offline) the art of the set's most valuable card */
 function setPic(code, cards) {
   const c = cards.filter(c => !c.noPic).sort((a, b) => !!a.land - !!b.land || (headline(b) || 0) - (headline(a) || 0))[0], card = c ? picUrl(c, 'normal') : '', art = setArt(code);
@@ -135,8 +135,8 @@ function setsScreen() {
   const draw = () => {
     const p = setPrefs(), shown = all.filter(s => !p.hidden.includes(s.code)), off = all.length - shown.length;
     view.innerHTML = `<div class="head"><h1>Sets</h1><button id="custom">Customize</button></div><label class="size">${TILES(4)}<input type="range" id="size" step="1" aria-label="Size of the sets">${TILES(1)}</label><div class="rows sets">` + shown.map(s => {
-      const cards = by.get(s.code), part = { base: cards.filter(isBase), special: cards.filter(c => !isBase(c)), total: cards };
-      let lines = p.lines.filter(k => part[k].length); if (!lines.length) lines = ['total'];
+      const cards = by.get(s.code), part = { base: [], special: [], same: [], total: cards }; for (const c of cards) part[tierOf(c)].push(c);
+      let lines = p.lines.flatMap(k => k === 'special' ? ['special', 'same'] : k).filter(k => part[k].length); if (!lines.length) lines = ['total'];
       if (lines.length === 2 && lines[1] === 'total' && part[lines[0]].length === cards.length) lines.pop(); // one kind only: the total would repeat it
       const when = s.date ? (s.date > today ? 'Out ' : '') + new Date(s.date + 'T12:00').toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' }) : '';
       return `<div class="row set-row"><a href="#set-${esc(s.code)}" class="set-name" data-set="${esc(s.code)}">${setPic(s.code, cards)}<h2>${esc(s.name)}</h2><span class="soft small when">${esc(s.code)} · ${when}</span>${SET_INFO[s.code] ? `<span class="small about">${SET_INFO[s.code][1]}</span>` : ''}</a><button class="hide" data-hide="${esc(s.code)}" aria-label="Hide ${esc(s.name)}"><span aria-hidden="true">✕</span></button>${lines.map(k => {
@@ -265,7 +265,7 @@ function openCard(id) {
   const cell = v => v == null ? '–' : money(v);
   sheet.innerHTML = `<div class="sheet"><button class="x" aria-label="Close">✕</button>${deck.length > 1 ? ARROW(-1) + ARROW(1) : ''}
   <div class="duo">${pic(c, 'normal')}<div class="info">
-    <div class="titled">${favButton(c)}<h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : ''}</p></div>
+    <div class="titled">${favButton(c)}<h1>${esc(c.name)}</h1><p class="soft">${esc(c.setName)} · ${esc(c.set)} ${esc(c.no)}${c.variant ? ' · ' + esc(VARIANT[c.variant] || c.variant) : tierOf(c) === 'same' ? ' · Promo, same art as the base card' : ''}</p></div>
     <div class="facts">${c.domains.map(d => `<span>${dot(d)}${esc(d)}</span>`).join('')}<span>${esc([c.sup, c.type].filter(Boolean).join(' '))}</span><span>${esc(c.rarity)}</span>${[['energy', 'Energy'], ['power', 'Power'], ['might', 'Might']].filter(([k]) => c[k] != null).map(([k, n]) => `<span><span class="soft">${n}</span> <b class="num">${esc(c[k])}</b></span>`).join('')}</div>
     <div class="own" id="own"></div>${cardOffers(c)}
     <div><table><thead><tr><th>${eur ? 'Cardmarket' : 'TCGplayer'}</th><th>${eur ? 'Trend' : 'Market'}</th><th>Lowest</th></tr></thead><tbody>${c.finishes.map(f => `<tr><td>${f === 'foil' ? 'Foil' : 'Normal'}</td><td class="num">${cell(c.p[f][mine.currency])}</td><td class="num">${cell(c.p[f][mine.currency + 'Low'])}</td></tr>`).join('')}</tbody></table></div>
@@ -498,7 +498,7 @@ function route() {
   if (!history.state || history.state.card) history.replaceState({ i }, '');
   trail[at = i] = { h: hash, y };
   leave?.(); leave = null; if (sheet.open) sheet.close(); if ($('#filters').open) { $('#filters').onclose = null; $('#filters').close(); }
-  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special))?$/), tab = set ? 'sets' : h.startsWith('list') || h.startsWith('shop') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
+  const h = location.hash.slice(1) || 'cards', set = h.match(/^set-([^-]+)(?:-(base|special|same))?$/), tab = set ? 'sets' : h.startsWith('list') || h.startsWith('shop') || h === 'import' ? 'lists' : h === 'table' ? 'scan' : h;
   $$('#tabs a').forEach(a => a.hash === '#' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   goal = y;
   if (set) setScreen(set[1], set[2]); else if (RELAY && h === 'shops') shopsScreen(); else if (RELAY && h.startsWith('shop-')) shopScreen(h.slice(5)); else ({ cards: cardsScreen, sets: setsScreen, scan: scanScreen, lists: listsScreen, more: moreScreen, import: importScreen, table: tableScreen }[h] || (h.startsWith('list-') ? () => listScreen(h.slice(5)) : cardsScreen))();
